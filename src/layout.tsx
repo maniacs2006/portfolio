@@ -61,9 +61,10 @@ export default function Layout({ children }: { children: ReactNode }) {
             <span className="font-mono text-[0.6rem] uppercase tracking-[0.15em] text-ink-dim hidden md:block">Writer & Director</span>
           </div>
           <nav className="flex flex-row md:flex-col gap-4 md:gap-4 items-center md:items-start">
-            <Link to="/" className={`font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] transition-colors ${isActive('/') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}>Selected Works</Link>
-            <a href="https://linktr.ee/hussainwithacybershot" target="_blank" rel="noopener noreferrer" className="font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] text-ink-dim hover:text-ink transition-colors">Linktree</a>
-            <Link to="/contact" className={`font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] transition-colors ${isActive('/contact') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}>Contact</Link>
+            <Link to="/" className={`font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 transition-colors ${isActive('/') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}>Selected Works</Link>
+            <Link to="/about" className={`font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 transition-colors ${isActive('/about') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}>About</Link>
+            <a href="https://linktr.ee/hussainwithacybershot" target="_blank" rel="noopener noreferrer" className="font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 text-ink-dim hover:text-ink transition-colors">Linktree</a>
+            <Link to="/contact" className={`font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 transition-colors ${isActive('/contact') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}>Contact</Link>
           </nav>
         </div>
         <div className="bottom hidden md:block">

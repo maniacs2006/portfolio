@@ -1,40 +1,104 @@
 import { useState, FormEvent } from 'react';
+import { CheckCircle2, AlertCircle, ArrowUpRight } from 'lucide-react';
 
 export default function Newsletter() {
   const [email, setEmail] = useState('');
-  const [subscribed, setSubscribed] = useState(false);
+  const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [feedback, setFeedback] = useState('');
 
-  const handleSubmit = (e: FormEvent) => {
+  const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    console.log('New subscriber email:', email);
-    setSubscribed(true);
-    setEmail('');
-    
-    // Reset the success state after 3 seconds
-    setTimeout(() => setSubscribed(false), 3000);
+    const trimmed = email.trim();
+    if (!trimmed) return;
+
+    setStatus('submitting');
+    setFeedback('');
+
+    try {
+      const response = await fetch('/api/newsletter', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({ email: trimmed }),
+      });
+
+      const result = (await response.json().catch(() => ({}))) as {
+        message?: string;
+        error?: string;
+      };
+
+      if (!response.ok) {
+        setStatus('error');
+        setFeedback(result.error || 'Could not complete signup right now.');
+        return;
+      }
+
+      setStatus('success');
+      setFeedback(result.message || 'Subscribed. Welcome to the Dispatch.');
+      setEmail('');
+    } catch {
+      setStatus('error');
+      setFeedback('Network error while subscribing. Please try again.');
+    }
   };
 
   return (
     <div>
-      <h3 className="font-display uppercase text-3xl mb-4">Dispatch</h3>
-      <p className="text-[0.9rem] text-ink-dim leading-relaxed">Join the mailing list for updates on new projects.</p>
-      
-      <form onSubmit={handleSubmit} className="flex mt-8 border-b-2 border-ink py-2">
-        <input 
-          type="email" 
+      <h3 className="font-display uppercase text-3xl mb-3">Dispatch</h3>
+      <p className="text-[0.9rem] text-ink-dim leading-relaxed max-w-md">
+        Join the mailing list for new short film releases, production notes, and screening updates.
+      </p>
+
+      <form onSubmit={handleSubmit} className="flex items-center gap-3 mt-7 border-b-2 border-ink py-2">
+        <label htmlFor="dispatch-email" className="sr-only">
+          Email address
+        </label>
+        <input
+          id="dispatch-email"
+          type="email"
           value={email}
           onChange={(e) => setEmail(e.target.value)}
-          placeholder="YOUR EMAIL ADDRESS" 
+          placeholder="YOUR EMAIL ADDRESS"
           required
-          className="flex-1 bg-transparent border-0 text-ink font-mono text-base focus:outline-none placeholder:text-ink-dim"
+          autoComplete="email"
+          className="flex-1 min-w-0 bg-transparent border-0 text-ink font-mono text-sm md:text-base focus:outline-none placeholder:text-ink-dim"
         />
-        <button 
+        <button
           type="submit"
-          className="bg-transparent text-ink border-0 font-mono uppercase text-[0.8rem] tracking-[0.2em] cursor-pointer hover:text-accent transition-colors"
+          disabled={status === 'submitting'}
+          className="bg-transparent text-ink border-0 font-mono uppercase text-xs tracking-[0.18em] cursor-pointer hover:text-accent transition-colors whitespace-nowrap shrink-0 min-h-[40px] px-2 disabled:opacity-50"
         >
-          {subscribed ? 'Subscribed' : 'Subscribe'}
+          {status === 'submitting' ? 'Sending...' : 'Subscribe'}
         </button>
       </form>
+
+      {status === 'success' && (
+        <div role="status" className="mt-4 flex items-center gap-2 font-mono text-xs text-ink">
+          <CheckCircle2 size={15} className="text-ink shrink-0" aria-hidden="true" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
+      {status === 'error' && (
+        <div role="alert" className="mt-4 flex items-center gap-2 font-mono text-xs text-accent">
+          <AlertCircle size={15} className="text-accent shrink-0" aria-hidden="true" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
+      <div className="mt-4">
+        <a
+          href="https://substack.com/@hussainwithacybershot"
+          target="_blank"
+          rel="noopener noreferrer"
+          className="inline-flex items-center gap-1.5 font-mono text-[0.68rem] uppercase tracking-[0.14em] text-ink-dim hover:text-ink transition-colors"
+        >
+          <span>Or read essays directly on Substack</span>
+          <ArrowUpRight size={12} aria-hidden="true" />
+        </a>
+      </div>
     </div>
   );
 }

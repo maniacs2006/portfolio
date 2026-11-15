@@ -1,0 +1,146 @@
+import { useState, FormEvent } from 'react';
+import { CheckCircle2, AlertCircle, Send } from 'lucide-react';
+
+interface ContactFormProps {
+  endpoint?: string;
+}
+
+export default function ContactForm({ endpoint = '/api/contact' }: ContactFormProps) {
+  const [name, setName] = useState('');
+  const [email, setEmail] = useState('');
+  const [message, setMessage] = useState('');
+  const [status, setStatus] = useState<'idle' | 'submitting' | 'success' | 'error'>('idle');
+  const [feedback, setFeedback] = useState('');
+
+  const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
+    e.preventDefault();
+    setStatus('submitting');
+    setFeedback('');
+
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Accept: 'application/json',
+        },
+        body: JSON.stringify({
+          name: name.trim(),
+          email: email.trim(),
+          message: message.trim(),
+        }),
+      });
+
+      const result = (await response.json().catch(() => ({}))) as {
+        ok?: boolean;
+        message?: string;
+        error?: string;
+      };
+
+      if (!response.ok) {
+        setStatus('error');
+        setFeedback(result.error || 'Unable to send your inquiry right now. Please try again.');
+        return;
+      }
+
+      setStatus('success');
+      setFeedback(result.message || 'Thank you. Your inquiry has been sent.');
+      setName('');
+      setEmail('');
+      setMessage('');
+    } catch {
+      setStatus('error');
+      setFeedback('Network error while sending your message. Please try again.');
+    }
+  };
+
+  return (
+    <form onSubmit={handleSubmit} className="flex flex-col gap-6" noValidate={false}>
+      <div className="flex flex-col gap-2">
+        <label htmlFor="contact-name" className="font-mono text-xs tracking-[0.12em] uppercase text-ink-dim">
+          Name
+        </label>
+        <input
+          type="text"
+          id="contact-name"
+          name="name"
+          value={name}
+          onChange={(e) => setName(e.target.value)}
+          required
+          minLength={2}
+          maxLength={120}
+          autoComplete="name"
+          className="bg-[#151518] border border-ink-faint px-4 py-3.5 text-sm text-ink focus:outline-none focus-visible:border-ink transition-colors font-mono placeholder:text-ink-dim/60"
+          placeholder="Your full name"
+        />
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <label htmlFor="contact-email" className="font-mono text-xs tracking-[0.12em] uppercase text-ink-dim">
+          Email
+        </label>
+        <input
+          type="email"
+          id="contact-email"
+          name="email"
+          value={email}
+          onChange={(e) => setEmail(e.target.value)}
+          required
+          maxLength={254}
+          autoComplete="email"
+          className="bg-[#151518] border border-ink-faint px-4 py-3.5 text-sm text-ink focus:outline-none focus-visible:border-ink transition-colors font-mono placeholder:text-ink-dim/60"
+          placeholder="you@example.com"
+        />
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <label htmlFor="contact-message" className="font-mono text-xs tracking-[0.12em] uppercase text-ink-dim">
+          Message
+        </label>
+        <textarea
+          id="contact-message"
+          name="message"
+          value={message}
+          onChange={(e) => setMessage(e.target.value)}
+          required
+          minLength={10}
+          maxLength={5000}
+          rows={6}
+          className="bg-[#151518] border border-ink-faint px-4 py-3.5 text-sm text-ink focus:outline-none focus-visible:border-ink transition-colors resize-y font-mono placeholder:text-ink-dim/60"
+          placeholder="Tell me about your project, timeline, or script consultation..."
+        />
+      </div>
+
+      <div className="pt-2">
+        <button
+          type="submit"
+          disabled={status === 'submitting'}
+          className="inline-flex items-center gap-2.5 min-h-[44px] font-mono text-ink border border-ink px-6 py-3 text-xs uppercase tracking-[0.12em] hover:bg-ink hover:text-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+        >
+          <Send size={14} aria-hidden="true" />
+          <span>{status === 'submitting' ? 'Sending...' : 'Send Message'}</span>
+        </button>
+      </div>
+
+      {status === 'success' && (
+        <div
+          role="status"
+          className="flex items-start gap-3 p-4 bg-[#151518] border border-ink/30 text-sm text-ink font-mono"
+        >
+          <CheckCircle2 size={18} className="text-ink shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{feedback}</span>
+        </div>
+      )}
+
+      {status === 'error' && (
+        <div
+          role="alert"
+          className="flex items-start gap-3 p-4 bg-[#151518] border border-accent/60 text-sm text-accent font-mono"
+        >
+          <AlertCircle size={18} className="text-accent shrink-0 mt-0.5" aria-hidden="true" />
+          <span>{feedback}</span>
+        </div>
+      )}
+    </form>
+  );
+}
