@@ -1,10 +1,14 @@
 import { Helmet } from 'react-helmet-async';
-import { projects } from './data/projects';
-import Projectcard from './components/projectcard';
+import { projects as baselineProjects, project } from './data/projects';
+import Projectcard, { getProjectAnchorId } from './components/projectcard';
 import ProjectLightbox from './components/project-lightbox';
-import { useState, useMemo } from 'react';
+import ReleaseTimeline from './components/release-timeline';
+import { useState, useMemo, useEffect, useCallback } from 'react';
 import { ArrowUpDown, RotateCcw, Play, ArrowDown } from 'lucide-react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { collection, onSnapshot, query, where } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from './lib/firebase';
+import { hasOpenModal, isEditableTarget, isInteractiveElement } from './utils/keyboard';
 
 type SortOption =
   | 'year-desc'
@@ -14,34 +18,109 @@ type SortOption =
   | 'date-desc'
   | 'date-asc';
 
+interface YouTubeFeedResponse {
+  ok?: boolean;
+  videos?: Array<{
+    videoId: string;
+    title: string;
+    year: number;
+    dateAdded: string;
+    description: string;
+    url: string;
+  }>;
+}
+
 export default function Page() {
+  const location = useLocation();
   const [selectedYear, setSelectedYear] = useState<number | 'all'>('all');
   const [sortBy, setSortBy] = useState<SortOption>('year-desc');
-  const [showreelOpen, setShowreelOpen] = useState(false);
+  const [modalProject, setModalProject] = useState<project | null>(null);
+  const [activeArchiveIndex, setActiveArchiveIndex] = useState<number | null>(null);
   const [heroThumbError, setHeroThumbError] = useState(false);
+  const [dbProjects, setDbProjects] = useState<project[] | null>(null);
+  const [youtubeVideos, setYoutubeVideos] = useState<project[]>([]);
+
+  useEffect(() => {
+    const q = query(collection(db, 'projects'), where('published', '==', true));
+    const unsubscribe = onSnapshot(
+      q,
+      (snapshot) => {
+        const loaded: project[] = snapshot.docs.map((docSnap) => {
+          const data = docSnap.data() as Omit<project, 'id'>;
+          return {
+            id: docSnap.id,
+            ...data,
+          };
+        });
+        setDbProjects(loaded);
+      },
+      (error) => {
+        handleFirestoreError(error, OperationType.LIST, 'projects');
+      }
+    );
+
+    return () => unsubscribe();
+  }, []);
+
+  useEffect(() => {
+    let cancelled = false;
+    fetch('/api/youtube-feed')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((payload: YouTubeFeedResponse | null) => {
+        if (cancelled || !payload?.ok || !Array.isArray(payload.videos)) return;
+        const mapped: project[] = payload.videos.map((v) => ({
+          id: `yt-${v.videoId}`,
+          title: v.title,
+          year: v.year,
+          dateAdded: v.dateAdded,
+          duration: 'Short Film',
+          featured: false,
+          published: true,
+          description: v.description || 'Published on YouTube.',
+          scriptpdfurl: '',
+          storyboardpdfurl: '',
+          substackurl: 'https://substack.com/@hussainwithacybershot',
+          youtubevideoid: v.videoId,
+          source: 'youtube-sync',
+        }));
+        setYoutubeVideos(mapped);
+      })
+      .catch(() => undefined);
+
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  const allProjects = useMemo(() => {
+    const baseList = dbProjects && dbProjects.length > 0 ? dbProjects : baselineProjects;
+    const knownVideoIds = new Set(baseList.map((p) => p.youtubevideoid));
+    const newSynced = youtubeVideos.filter((v) => !knownVideoIds.has(v.youtubevideoid));
+    return [...baseList, ...newSynced];
+  }, [dbProjects, youtubeVideos]);
 
   const featuredProject = useMemo(
-    () => projects.find((p) => p.featured) || projects[0],
-    []
+    () => allProjects.find((p) => p.featured) || allProjects[0] || baselineProjects[0],
+    [allProjects]
   );
 
   const availableYears = useMemo(() => {
-    const years = Array.from(new Set(projects.map((p) => p.year)));
+    const years = Array.from(new Set(allProjects.map((p) => p.year)));
     return years.sort((a, b) => b - a);
-  }, []);
+  }, [allProjects]);
 
   const totalRuntimeMinutes = useMemo(() => {
-    return projects.reduce((sum, proj) => {
+    return allProjects.reduce((sum, proj) => {
       const match = proj.duration?.match(/\d+/);
       return sum + (match ? Number(match[0]) : 8);
     }, 0);
-  }, []);
+  }, [allProjects]);
 
   const filteredAndSortedProjects = useMemo(() => {
     const filtered =
       selectedYear === 'all'
-        ? [...projects]
-        : projects.filter((proj) => proj.year === selectedYear);
+        ? [...allProjects]
+        : allProjects.filter((proj) => proj.year === selectedYear);
 
     filtered.sort((a, b) => {
       switch (sortBy) {
@@ -63,7 +142,7 @@ export default function Page() {
     });
 
     return filtered;
-  }, [selectedYear, sortBy]);
+  }, [allProjects, selectedYear, sortBy]);
 
   const isFilteredOrCustomSorted = selectedYear !== 'all' || sortBy !== 'year-desc';
 
@@ -72,12 +151,109 @@ export default function Page() {
     setSortBy('year-desc');
   };
 
-  const scrollToWorks = () => {
-    const el = document.getElementById('works-archive');
+  const scrollToElement = useCallback((id: string) => {
+    const el = document.getElementById(id);
     if (el) {
-      el.scrollIntoView({ behavior: 'smooth' });
+      el.scrollIntoView({ behavior: 'smooth', block: 'start' });
     }
-  };
+  }, []);
+
+  const [pendingLocateAnchor, setPendingLocateAnchor] = useState<string | null>(null);
+
+  useEffect(() => {
+    setActiveArchiveIndex(null);
+  }, [selectedYear, sortBy]);
+
+  useEffect(() => {
+    const targetAnchor = pendingLocateAnchor || location.hash.replace(/^#/, '');
+    if (!targetAnchor) return;
+
+    const matchingIdx = filteredAndSortedProjects.findIndex(
+      (proj) => getProjectAnchorId(proj.title) === targetAnchor
+    );
+    if (matchingIdx !== -1) {
+      setActiveArchiveIndex(matchingIdx);
+      setPendingLocateAnchor(null);
+      const timer = window.setTimeout(() => scrollToElement(targetAnchor), 60);
+      return () => window.clearTimeout(timer);
+    }
+
+    const existsInAll = allProjects.some(
+      (proj) => getProjectAnchorId(proj.title) === targetAnchor
+    );
+    if (existsInAll && selectedYear !== 'all') {
+      setPendingLocateAnchor(targetAnchor);
+      setSelectedYear('all');
+    }
+  }, [pendingLocateAnchor, location.hash, filteredAndSortedProjects, allProjects, selectedYear, scrollToElement]);
+
+  useEffect(() => {
+    const handleLocate = (e: Event) => {
+      const detail = (e as CustomEvent<{ anchor?: string }>).detail;
+      const anchor = detail?.anchor;
+      if (!anchor) return;
+      const idx = filteredAndSortedProjects.findIndex(
+        (proj) => getProjectAnchorId(proj.title) === anchor
+      );
+      if (idx !== -1) {
+        setActiveArchiveIndex(idx);
+        scrollToElement(anchor);
+      } else {
+        setPendingLocateAnchor(anchor);
+        if (selectedYear !== 'all') {
+          setSelectedYear('all');
+        }
+      }
+    };
+
+    window.addEventListener('portfolio:locate-archive', handleLocate);
+    return () => window.removeEventListener('portfolio:locate-archive', handleLocate);
+  }, [filteredAndSortedProjects, selectedYear, scrollToElement]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (modalProject || hasOpenModal()) return;
+      if (isEditableTarget(e.target)) return;
+
+      if (e.key === 'Escape') {
+        if (activeArchiveIndex !== null) {
+          setActiveArchiveIndex(null);
+        }
+        return;
+      }
+
+      if (filteredAndSortedProjects.length === 0) return;
+
+      if (e.key === 'ArrowDown' || e.key === 'ArrowRight') {
+        e.preventDefault();
+        const nextIdx =
+          activeArchiveIndex === null
+            ? 0
+            : Math.min(filteredAndSortedProjects.length - 1, activeArchiveIndex + 1);
+        setActiveArchiveIndex(nextIdx);
+        scrollToElement(getProjectAnchorId(filteredAndSortedProjects[nextIdx].title));
+      } else if (e.key === 'ArrowUp' || e.key === 'ArrowLeft') {
+        e.preventDefault();
+        const prevIdx =
+          activeArchiveIndex === null
+            ? filteredAndSortedProjects.length - 1
+            : Math.max(0, activeArchiveIndex - 1);
+        setActiveArchiveIndex(prevIdx);
+        scrollToElement(getProjectAnchorId(filteredAndSortedProjects[prevIdx].title));
+      } else if (e.key === 'Enter' && activeArchiveIndex !== null) {
+        if (isInteractiveElement(e.target)) return;
+        const chosen = filteredAndSortedProjects[activeArchiveIndex];
+        if (chosen) {
+          e.preventDefault();
+          setModalProject(chosen);
+        }
+      }
+    };
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => window.removeEventListener('keydown', handleKeyDown);
+  }, [filteredAndSortedProjects, activeArchiveIndex, modalProject, scrollToElement]);
 
   const featuredTitle = featuredProject.title.split('|')[0].trim();
 
@@ -115,7 +291,7 @@ export default function Page() {
             <div className="flex flex-wrap items-center gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setShowreelOpen(true)}
+                onClick={() => setModalProject(featuredProject)}
                 className="inline-flex items-center gap-2 min-h-[44px] font-mono bg-ink text-bg border border-ink px-6 py-3 text-xs uppercase tracking-[0.12em] hover:bg-accent hover:border-accent hover:text-ink transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <Play size={14} aria-hidden="true" />
@@ -123,7 +299,7 @@ export default function Page() {
               </button>
               <button
                 type="button"
-                onClick={scrollToWorks}
+                onClick={() => scrollToElement('works-archive')}
                 className="inline-flex items-center gap-2 min-h-[44px] font-mono text-ink border border-ink-faint px-5 py-3 text-xs uppercase tracking-[0.12em] hover:border-ink transition-colors duration-200 whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <span>Browse Archive</span>
@@ -142,11 +318,11 @@ export default function Page() {
             <div
               role="button"
               tabIndex={0}
-              onClick={() => setShowreelOpen(true)}
+              onClick={() => setModalProject(featuredProject)}
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
-                  setShowreelOpen(true);
+                  setModalProject(featuredProject);
                 }
               }}
               aria-label={`Play ${featuredTitle} in viewer`}
@@ -197,7 +373,7 @@ export default function Page() {
               Archive Works
             </span>
             <span className="font-display text-lg md:text-xl text-ink tabular-nums">
-              0{projects.length} Short Films
+              {String(allProjects.length).padStart(2, '0')} Short Films
             </span>
           </div>
           <div className="flex flex-col gap-1">
@@ -226,6 +402,21 @@ export default function Page() {
           </div>
         </div>
       </section>
+
+      {/* Career Release Timeline */}
+      <ReleaseTimeline
+        projects={allProjects}
+        selectedYear={selectedYear}
+        onSelectYear={(year) => {
+          setSelectedYear(year);
+          scrollToElement('works-archive');
+        }}
+        onJumpToProject={(title) => {
+          setSelectedYear('all');
+          window.requestAnimationFrame(() => scrollToElement(getProjectAnchorId(title)));
+        }}
+        onOpenProject={(proj) => setModalProject(proj)}
+      />
 
       {/* Filter & Sort Toolbar */}
       <section
@@ -268,7 +459,7 @@ export default function Page() {
 
         <div className="flex flex-wrap items-center gap-3 lg:justify-end">
           <span className="font-mono text-xs text-ink-dim tabular-nums whitespace-nowrap mr-1">
-            {filteredAndSortedProjects.length} of {projects.length} Works
+            {filteredAndSortedProjects.length} of {allProjects.length} Works
           </span>
 
           <label
@@ -307,10 +498,54 @@ export default function Page() {
         </div>
       </section>
 
+      {/* Quick-Jump Film Index Bar */}
+      {filteredAndSortedProjects.length > 0 && (
+        <nav
+          aria-label="Quick-jump film index"
+          className="py-3.5 border-b border-ink-faint flex items-center justify-between gap-4"
+        >
+          <div className="flex items-center gap-2 overflow-x-auto min-w-0">
+            <span className="font-mono text-[0.62rem] uppercase tracking-[0.15em] text-ink-dim mr-2 whitespace-nowrap shrink-0">
+              Index
+            </span>
+            {filteredAndSortedProjects.map((proj, index) => {
+              const label = proj.title.split('|')[0].trim();
+              const isSelected = activeArchiveIndex === index;
+              return (
+                <button
+                  key={`${proj.youtubevideoid}-${index}`}
+                  type="button"
+                  onClick={() => {
+                    setActiveArchiveIndex(index);
+                    scrollToElement(getProjectAnchorId(proj.title));
+                  }}
+                  aria-current={isSelected ? 'true' : undefined}
+                  className={`min-h-[36px] px-3 py-1.5 font-mono text-[0.68rem] uppercase tracking-[0.08em] border transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+                    isSelected
+                      ? 'border-accent text-ink bg-[#151518]'
+                      : 'text-ink-dim border-ink-faint/80 hover:text-ink hover:border-ink'
+                  }`}
+                >
+                  {String(index + 1).padStart(2, '0')}. {label}
+                </button>
+              );
+            })}
+          </div>
+          <span className="hidden xl:inline font-mono text-[0.6rem] uppercase tracking-[0.12em] text-ink-dim whitespace-nowrap shrink-0">
+            ↑↓ Navigate · Enter Watch
+          </span>
+        </nav>
+      )}
+
       <div className="flex flex-col">
         {filteredAndSortedProjects.length > 0 ? (
-          filteredAndSortedProjects.map((proj) => (
-            <Projectcard key={proj.title} data={proj} />
+          filteredAndSortedProjects.map((proj, idx) => (
+            <Projectcard
+              key={`${proj.id || proj.youtubevideoid || proj.title}-${selectedYear}-${sortBy}`}
+              data={proj}
+              index={idx}
+              isActive={activeArchiveIndex === idx}
+            />
           ))
         ) : (
           <div className="py-24 border-b border-ink-faint flex flex-col items-start gap-4">
@@ -328,11 +563,11 @@ export default function Page() {
         )}
       </div>
 
-      {showreelOpen && (
+      {modalProject && (
         <ProjectLightbox
-          item={featuredProject}
+          item={modalProject}
           initialTab="video"
-          onClose={() => setShowreelOpen(false)}
+          onClose={() => setModalProject(null)}
         />
       )}
     </>

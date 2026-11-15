@@ -1,5 +1,7 @@
 import { useState, FormEvent } from 'react';
 import { CheckCircle2, AlertCircle, Send } from 'lucide-react';
+import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 
 interface ContactFormProps {
   endpoint?: string;
@@ -14,43 +16,66 @@ export default function ContactForm({ endpoint = '/api/contact' }: ContactFormPr
 
   const handleSubmit = async (e: FormEvent<HTMLFormElement>) => {
     e.preventDefault();
+    const trimmedName = name.trim();
+    const trimmedEmail = email.trim();
+    const trimmedMessage = message.trim();
+
+    if (trimmedName.length < 2 || trimmedName.length > 120) {
+      setStatus('error');
+      setFeedback('Please provide your name (2–120 characters).');
+      return;
+    }
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmedEmail) || trimmedEmail.length > 254) {
+      setStatus('error');
+      setFeedback('Please provide a valid email address.');
+      return;
+    }
+
+    if (trimmedMessage.length < 10 || trimmedMessage.length > 5000) {
+      setStatus('error');
+      setFeedback('Please enter a message between 10 and 5000 characters.');
+      return;
+    }
+
     setStatus('submitting');
     setFeedback('');
 
     try {
-      const response = await fetch(endpoint, {
+      try {
+        await addDoc(collection(db, 'contactMessages'), {
+          name: trimmedName,
+          email: trimmedEmail,
+          message: trimmedMessage,
+          isRead: false,
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, 'contactMessages');
+      }
+
+      // Best-effort keyless email notification alongside database persistence
+      void fetch(endpoint, {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
         body: JSON.stringify({
-          name: name.trim(),
-          email: email.trim(),
-          message: message.trim(),
+          name: trimmedName,
+          email: trimmedEmail,
+          message: trimmedMessage,
         }),
-      });
-
-      const result = (await response.json().catch(() => ({}))) as {
-        ok?: boolean;
-        message?: string;
-        error?: string;
-      };
-
-      if (!response.ok) {
-        setStatus('error');
-        setFeedback(result.error || 'Unable to send your inquiry right now. Please try again.');
-        return;
-      }
+      }).catch(() => undefined);
 
       setStatus('success');
-      setFeedback(result.message || 'Thank you. Your inquiry has been sent.');
+      setFeedback('Thank you. Your inquiry has been saved to the studio inbox.');
       setName('');
       setEmail('');
       setMessage('');
     } catch {
       setStatus('error');
-      setFeedback('Network error while sending your message. Please try again.');
+      setFeedback('Unable to send your inquiry right now. Please try again.');
     }
   };
 
@@ -115,7 +140,7 @@ export default function ContactForm({ endpoint = '/api/contact' }: ContactFormPr
         <button
           type="submit"
           disabled={status === 'submitting'}
-          className="inline-flex items-center gap-2.5 min-h-[44px] font-mono text-ink border border-ink px-6 py-3 text-xs uppercase tracking-[0.12em] hover:bg-ink hover:text-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-2.5 min-h-[44px] font-mono text-ink border border-ink px-6 py-3 text-xs uppercase tracking-[0.12em] hover:bg-ink hover:text-bg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent transition-colors duration-200 disabled:opacity-50 disabled:cursor-not-allowed whitespace-nowrap shrink-0 cursor-pointer"
         >
           <Send size={14} aria-hidden="true" />
           <span>{status === 'submitting' ? 'Sending...' : 'Send Message'}</span>

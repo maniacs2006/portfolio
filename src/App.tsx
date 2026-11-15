@@ -11,6 +11,8 @@ import Page from './page';
 
 const About = lazy(() => import('./about'));
 const Contact = lazy(() => import('./contact'));
+const Studio = lazy(() => import('./studio'));
+const FilmDetail = lazy(() => import('./film-detail'));
 const NotFound = lazy(() => import('./not-found'));
 
 function RouteFallback() {
@@ -29,8 +31,11 @@ export default function App() {
           <Suspense fallback={<RouteFallback />}>
             <Routes>
               <Route path="/" element={<Page />} />
+              <Route path="/films/:slug" element={<FilmDetail />} />
               <Route path="/about" element={<About />} />
               <Route path="/contact" element={<Contact />} />
+              <Route path="/studio" element={<Studio />} />
+              <Route path="/studio-dashboard" element={<Studio />} />
               <Route path="*" element={<NotFound />} />
             </Routes>
           </Suspense>

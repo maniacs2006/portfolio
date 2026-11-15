@@ -1,0 +1,215 @@
+{
+  "entities": {
+    "Project": {
+      "title": "Project",
+      "description": "A filmmaking work displayed in the portfolio with optional script and storyboard links.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Film title and optional subtitle separated by |.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "year": {
+          "type": "number",
+          "description": "Release year of the film."
+        },
+        "dateAdded": {
+          "type": "string",
+          "description": "ISO date string (YYYY-MM-DD) when the work was added.",
+          "pattern": "^\\d{4}-\\d{2}-\\d{2}$",
+          "maxLength": 10
+        },
+        "duration": {
+          "type": "string",
+          "description": "Estimated watch time string (e.g. 11 min).",
+          "maxLength": 40
+        },
+        "featured": {
+          "type": "boolean",
+          "description": "Whether this work is spotlighted in the homepage hero."
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether this work is visible on the public portfolio."
+        },
+        "description": {
+          "type": "string",
+          "description": "Short synopsis of the film.",
+          "maxLength": 2000
+        },
+        "directorNote": {
+          "type": "string",
+          "description": "Optional director commentary on the work.",
+          "maxLength": 2000
+        },
+        "credits": {
+          "type": "array",
+          "description": "Bounded list of role and name credit pairs."
+        },
+        "selections": {
+          "type": "array",
+          "description": "Bounded list of festival or showcase selections."
+        },
+        "scriptpdfurl": {
+          "type": "string",
+          "description": "Optional URL to the screenplay document.",
+          "maxLength": 500
+        },
+        "storyboardpdfurl": {
+          "type": "string",
+          "description": "Optional URL to the storyboard document.",
+          "maxLength": 500
+        },
+        "substackurl": {
+          "type": "string",
+          "description": "Optional Substack essay or companion link.",
+          "maxLength": 500
+        },
+        "youtubevideoid": {
+          "type": "string",
+          "description": "YouTube video ID for playback and thumbnail.",
+          "pattern": "^[a-zA-Z0-9_-]{6,20}$",
+          "maxLength": 20
+        },
+        "source": {
+          "type": "string",
+          "description": "Origin of the film entry.",
+          "enum": ["manual", "youtube-sync"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "title",
+        "year",
+        "dateAdded",
+        "duration",
+        "featured",
+        "published",
+        "description",
+        "directorNote",
+        "credits",
+        "selections",
+        "scriptpdfurl",
+        "storyboardpdfurl",
+        "substackurl",
+        "youtubevideoid",
+        "source",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ContactMessage": {
+      "title": "ContactMessage",
+      "description": "Contact form inquiry submitted by a portfolio visitor.",
+      "type": "object",
+      "properties": {
+        "name": {
+          "type": "string",
+          "description": "Sender name.",
+          "minLength": 2,
+          "maxLength": 120
+        },
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Sender email address.",
+          "minLength": 5,
+          "maxLength": 254
+        },
+        "message": {
+          "type": "string",
+          "description": "Inquiry message body.",
+          "minLength": 10,
+          "maxLength": 5000
+        },
+        "isRead": {
+          "type": "boolean",
+          "description": "Whether the filmmaker has read the inquiry."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server submission timestamp."
+        }
+      },
+      "required": ["name", "email", "message", "isRead", "createdAt"]
+    },
+    "NewsletterSubscriber": {
+      "title": "NewsletterSubscriber",
+      "description": "Dispatch newsletter subscriber email record.",
+      "type": "object",
+      "properties": {
+        "email": {
+          "type": "string",
+          "format": "email",
+          "description": "Subscriber email address.",
+          "minLength": 5,
+          "maxLength": 254
+        },
+        "source": {
+          "type": "string",
+          "description": "Signup origin label.",
+          "maxLength": 100
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server subscription timestamp."
+        }
+      },
+      "required": ["email", "source", "createdAt"]
+    },
+    "StudioSettings": {
+      "title": "StudioSettings",
+      "description": "Filmmaker studio configuration for YouTube channel syncing.",
+      "type": "object",
+      "properties": {
+        "youtubeChannelHandle": {
+          "type": "string",
+          "description": "YouTube channel handle or URL.",
+          "maxLength": 120
+        },
+        "youtubeChannelId": {
+          "type": "string",
+          "description": "Resolved YouTube UC channel ID.",
+          "maxLength": 64
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of last update."
+        }
+      },
+      "required": ["youtubeChannelHandle", "youtubeChannelId", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/Project" },
+      "description": "Published films readable by visitors; all films manageable by the verified filmmaker."
+    },
+    "/contactMessages/{messageId}": {
+      "schema": { "$ref": "#/entities/ContactMessage" },
+      "description": "Visitor inquiries creatable publicly with validation and readable/manageable only by the verified filmmaker."
+    },
+    "/newsletterSubscribers/{subscriberId}": {
+      "schema": { "$ref": "#/entities/NewsletterSubscriber" },
+      "description": "Dispatch newsletter signups creatable publicly with validation and readable/deletable only by the verified filmmaker."
+    },
+    "/studioSettings/{settingId}": {
+      "schema": { "$ref": "#/entities/StudioSettings" },
+      "description": "Private YouTube sync settings accessible only by the verified filmmaker."
+    }
+  }
+}

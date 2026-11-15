@@ -1,0 +1,239 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global safety net: deny all access by default
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isAdmin() {
+      return isSignedIn() &&
+        request.auth.token.email == 'maniacsaction2018@gmail.com' &&
+        request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string &&
+        id.size() >= 1 &&
+        id.size() <= 128 &&
+        id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidEmail(email) {
+      return email is string &&
+        email.size() >= 5 &&
+        email.size() <= 254 &&
+        email.matches('^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$');
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll([
+          'title',
+          'year',
+          'dateAdded',
+          'duration',
+          'featured',
+          'published',
+          'description',
+          'directorNote',
+          'credits',
+          'selections',
+          'scriptpdfurl',
+          'storyboardpdfurl',
+          'substackurl',
+          'youtubevideoid',
+          'source',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title',
+          'year',
+          'dateAdded',
+          'duration',
+          'featured',
+          'published',
+          'description',
+          'directorNote',
+          'credits',
+          'selections',
+          'scriptpdfurl',
+          'storyboardpdfurl',
+          'substackurl',
+          'youtubevideoid',
+          'source',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 200 &&
+        data.year is int &&
+        data.year >= 1990 &&
+        data.year <= 2100 &&
+        data.dateAdded is string &&
+        data.dateAdded.size() == 10 &&
+        data.dateAdded.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
+        data.duration is string &&
+        data.duration.size() <= 40 &&
+        data.featured is bool &&
+        data.published is bool &&
+        data.description is string &&
+        data.description.size() <= 2000 &&
+        data.directorNote is string &&
+        data.directorNote.size() <= 2000 &&
+        data.credits is list &&
+        data.credits.size() <= 10 &&
+        (
+          data.credits.size() == 0 ||
+          (
+            data.credits[0] is map &&
+            data.credits[0].keys().hasAll(['role', 'name']) &&
+            data.credits[0].keys().hasOnly(['role', 'name']) &&
+            data.credits[0].role is string &&
+            data.credits[0].role.size() <= 80 &&
+            data.credits[0].name is string &&
+            data.credits[0].name.size() <= 120
+          )
+        ) &&
+        data.selections is list &&
+        data.selections.size() <= 10 &&
+        (
+          data.selections.size() == 0 ||
+          (data.selections[0] is string && data.selections[0].size() <= 120)
+        ) &&
+        data.scriptpdfurl is string &&
+        data.scriptpdfurl.size() <= 500 &&
+        data.storyboardpdfurl is string &&
+        data.storyboardpdfurl.size() <= 500 &&
+        data.substackurl is string &&
+        data.substackurl.size() <= 500 &&
+        data.youtubevideoid is string &&
+        data.youtubevideoid.size() >= 6 &&
+        data.youtubevideoid.size() <= 20 &&
+        data.youtubevideoid.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.source is string &&
+        (data.source == 'manual' || data.source == 'youtube-sync') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidContactMessage(data) {
+      return data.keys().hasAll(['name', 'email', 'message', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'email', 'message', 'isRead', 'createdAt']) &&
+        data.name is string &&
+        data.name.size() >= 2 &&
+        data.name.size() <= 120 &&
+        isValidEmail(data.email) &&
+        data.message is string &&
+        data.message.size() >= 10 &&
+        data.message.size() <= 5000 &&
+        data.isRead is bool &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidNewsletterSubscriber(data) {
+      return data.keys().hasAll(['email', 'source', 'createdAt']) &&
+        data.keys().hasOnly(['email', 'source', 'createdAt']) &&
+        isValidEmail(data.email) &&
+        data.source is string &&
+        data.source.size() >= 1 &&
+        data.source.size() <= 100 &&
+        data.createdAt is timestamp;
+    }
+
+    function isValidStudioSettings(data) {
+      return data.keys().hasAll(['youtubeChannelHandle', 'youtubeChannelId', 'updatedAt']) &&
+        data.keys().hasOnly(['youtubeChannelHandle', 'youtubeChannelId', 'updatedAt']) &&
+        data.youtubeChannelHandle is string &&
+        data.youtubeChannelHandle.size() <= 120 &&
+        data.youtubeChannelId is string &&
+        data.youtubeChannelId.size() <= 64 &&
+        data.updatedAt is timestamp;
+    }
+
+    match /projects/{projectId} {
+      allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
+      allow list: if existing().published == true || isAdmin();
+      allow create: if isValidId(projectId) &&
+        isAdmin() &&
+        isValidProject(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(projectId) &&
+        isAdmin() &&
+        isValidProject(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'year',
+          'dateAdded',
+          'duration',
+          'featured',
+          'published',
+          'description',
+          'directorNote',
+          'credits',
+          'selections',
+          'scriptpdfurl',
+          'storyboardpdfurl',
+          'substackurl',
+          'youtubevideoid',
+          'source',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(projectId) && isAdmin();
+    }
+
+    match /contactMessages/{messageId} {
+      allow get: if isValidId(messageId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(messageId) &&
+        isValidContactMessage(incoming()) &&
+        incoming().isRead == false &&
+        incoming().createdAt == request.time;
+      allow update: if isValidId(messageId) &&
+        isAdmin() &&
+        isValidContactMessage(incoming()) &&
+        incoming().name == existing().name &&
+        incoming().email == existing().email &&
+        incoming().message == existing().message &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
+      allow delete: if isValidId(messageId) && isAdmin();
+    }
+
+    match /newsletterSubscribers/{subscriberId} {
+      allow get: if isValidId(subscriberId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(subscriberId) &&
+        isValidNewsletterSubscriber(incoming()) &&
+        incoming().createdAt == request.time;
+      allow update: if false;
+      allow delete: if isValidId(subscriberId) && isAdmin();
+    }
+
+    match /studioSettings/{settingId} {
+      allow get: if isValidId(settingId) && isAdmin();
+      allow list: if isAdmin();
+      allow create, update: if isValidId(settingId) &&
+        isAdmin() &&
+        isValidStudioSettings(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(settingId) && isAdmin();
+    }
+  }
+}

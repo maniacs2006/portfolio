@@ -1,5 +1,7 @@
 import { useState, FormEvent } from 'react';
 import { CheckCircle2, AlertCircle, ArrowUpRight } from 'lucide-react';
+import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
+import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 
 export default function Newsletter() {
   const [email, setEmail] = useState('');
@@ -8,39 +10,43 @@ export default function Newsletter() {
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
-    const trimmed = email.trim();
-    if (!trimmed) return;
+    const trimmed = email.trim().toLowerCase();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(trimmed) || trimmed.length > 254) {
+      setStatus('error');
+      setFeedback('Please enter a valid email address.');
+      return;
+    }
 
     setStatus('submitting');
     setFeedback('');
 
     try {
-      const response = await fetch('/api/newsletter', {
+      try {
+        await addDoc(collection(db, 'newsletterSubscribers'), {
+          email: trimmed,
+          source: 'Dispatch Footer',
+          createdAt: serverTimestamp(),
+        });
+      } catch (err) {
+        handleFirestoreError(err, OperationType.CREATE, 'newsletterSubscribers');
+      }
+
+      // Best-effort keyless email notification alongside database persistence
+      void fetch('/api/newsletter', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
           Accept: 'application/json',
         },
         body: JSON.stringify({ email: trimmed }),
-      });
-
-      const result = (await response.json().catch(() => ({}))) as {
-        message?: string;
-        error?: string;
-      };
-
-      if (!response.ok) {
-        setStatus('error');
-        setFeedback(result.error || 'Could not complete signup right now.');
-        return;
-      }
+      }).catch(() => undefined);
 
       setStatus('success');
-      setFeedback(result.message || 'Subscribed. Welcome to the Dispatch.');
+      setFeedback('Subscribed. Welcome to the Dispatch.');
       setEmail('');
     } catch {
       setStatus('error');
-      setFeedback('Network error while subscribing. Please try again.');
+      setFeedback('Could not complete signup right now. Please try again.');
     }
   };
 
@@ -62,6 +68,7 @@ export default function Newsletter() {
           onChange={(e) => setEmail(e.target.value)}
           placeholder="YOUR EMAIL ADDRESS"
           required
+          maxLength={254}
           autoComplete="email"
           className="flex-1 min-w-0 bg-transparent border-0 text-ink font-mono text-sm md:text-base focus:outline-none placeholder:text-ink-dim"
         />

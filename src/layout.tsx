@@ -1,7 +1,9 @@
 import { ReactNode, useState, UIEvent, useEffect, useRef } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import Newsletter from './components/newsletter';
-import { ArrowUp } from 'lucide-react';
+import GlobalSearchModal from './components/global-search-modal';
+import { ArrowUp, Search } from 'lucide-react';
+import { hasOpenModal, isEditableTarget } from './utils/keyboard';
 
 export default function Layout({ children }: { children: ReactNode }) {
   const location = useLocation();
@@ -9,12 +11,61 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [scrollProgress, setScrollProgress] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
+  const [isGlitchingNav, setIsGlitchingNav] = useState(false);
+  const [searchOpen, setSearchOpen] = useState(false);
+  const prevPathRef = useRef(location.pathname);
 
   useEffect(() => {
-    if (mainRef.current) {
+    if (mainRef.current && !location.hash) {
       mainRef.current.scrollTo(0, 0);
     }
-  }, [location.pathname]);
+
+    if (prevPathRef.current !== location.pathname) {
+      prevPathRef.current = location.pathname;
+      setIsGlitchingNav(true);
+      const timer = window.setTimeout(() => setIsGlitchingNav(false), 260);
+      return () => window.clearTimeout(timer);
+    }
+  }, [location.pathname, location.hash]);
+
+  useEffect(() => {
+    const handleGlobalKeyDown = (e: KeyboardEvent) => {
+      const lowerKey = e.key.toLowerCase();
+      const isCmdOrCtrlK = (e.metaKey || e.ctrlKey) && lowerKey === 'k';
+
+      if (isCmdOrCtrlK) {
+        if (!searchOpen && hasOpenModal()) return;
+        e.preventDefault();
+        setSearchOpen((prev) => !prev);
+        return;
+      }
+
+      if (e.key === 'Escape') {
+        if (searchOpen) {
+          e.preventDefault();
+          setSearchOpen(false);
+          return;
+        }
+        window.dispatchEvent(new CustomEvent('portfolio:escape'));
+        if (document.activeElement instanceof HTMLElement && !hasOpenModal()) {
+          document.activeElement.blur();
+        }
+        return;
+      }
+
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (isEditableTarget(e.target)) return;
+      if (hasOpenModal()) return;
+
+      if (lowerKey === 's' || e.key === '/') {
+        e.preventDefault();
+        setSearchOpen(true);
+      }
+    };
+
+    window.addEventListener('keydown', handleGlobalKeyDown);
+    return () => window.removeEventListener('keydown', handleGlobalKeyDown);
+  }, [searchOpen]);
 
   const handleScroll = (e: UIEvent<HTMLElement>) => {
     const target = e.currentTarget;
@@ -43,7 +94,8 @@ export default function Layout({ children }: { children: ReactNode }) {
   };
 
   return (
-    <div className="flex flex-col md:grid md:grid-cols-[260px_1fr] h-screen bg-bg text-ink font-sans overflow-hidden">
+    <div className="flex flex-col md:grid md:grid-cols-[260px_1fr] h-screen bg-bg text-ink font-sans overflow-hidden relative">
+      <div className="film-grain-overlay pointer-events-none fixed inset-0 z-40" aria-hidden="true" />
       {/* Fixed Progress Bar Container */}
       <div className="fixed top-0 left-0 md:left-[260px] right-0 h-[2px] z-50 pointer-events-none">
         <div 
@@ -53,21 +105,68 @@ export default function Layout({ children }: { children: ReactNode }) {
       </div>
 
       <aside className="border-b md:border-b-0 md:border-r border-ink-faint flex flex-row md:flex-col justify-between p-4 md:p-8 h-auto md:h-screen relative z-10 shrink-0">
-        <div className="top flex flex-row md:flex-col items-center md:items-start justify-between w-full md:w-auto">
-          <div className="brand md:mb-16 flex items-center md:items-start gap-3 md:block">
+        <div className="top flex flex-row md:flex-col items-center md:items-start justify-between w-full md:w-auto gap-3">
+          <div className="brand md:mb-16 flex items-center md:items-start gap-3 md:block shrink-0">
             <h1 className="font-display text-lg md:text-2xl leading-[0.95] tracking-[-0.04em] uppercase mb-0 md:mb-2">
               Hussain<br className="hidden md:block" /><span className="md:hidden"> </span>Ahmad
             </h1>
             <span className="font-mono text-[0.6rem] uppercase tracking-[0.15em] text-ink-dim hidden md:block">Writer & Director</span>
           </div>
-          <nav className="flex flex-row md:flex-col gap-4 md:gap-4 items-center md:items-start">
-            <Link to="/" className={`font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 transition-colors ${isActive('/') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}>Selected Works</Link>
-            <Link to="/about" className={`font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 transition-colors ${isActive('/about') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}>About</Link>
-            <a href="https://linktr.ee/hussainwithacybershot" target="_blank" rel="noopener noreferrer" className="font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 text-ink-dim hover:text-ink transition-colors">Linktree</a>
-            <Link to="/contact" className={`font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 transition-colors ${isActive('/contact') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}>Contact</Link>
+          <nav className="flex flex-row md:flex-col gap-3 md:gap-4 items-center md:items-start overflow-x-auto">
+            <Link
+              to="/"
+              className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 ${
+                isGlitchingNav ? 'nav-link-glitching' : ''
+              } ${isActive('/') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}
+            >
+              Selected Works
+            </Link>
+            <Link
+              to="/about"
+              style={isGlitchingNav ? { animationDelay: '25ms' } : undefined}
+              className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 ${
+                isGlitchingNav ? 'nav-link-glitching' : ''
+              } ${isActive('/about') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}
+            >
+              About
+            </Link>
+            <a
+              href="https://linktr.ee/hussainwithacybershot"
+              target="_blank"
+              rel="noopener noreferrer"
+              style={isGlitchingNav ? { animationDelay: '45ms' } : undefined}
+              className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 ${
+                isGlitchingNav ? 'nav-link-glitching' : ''
+              } text-ink-dim hover:text-ink`}
+            >
+              Linktree
+            </a>
+            <Link
+              to="/contact"
+              style={isGlitchingNav ? { animationDelay: '65ms' } : undefined}
+              className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 ${
+                isGlitchingNav ? 'nav-link-glitching' : ''
+              } ${isActive('/contact') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}
+            >
+              Contact
+            </Link>
+            <button
+              type="button"
+              onClick={() => setSearchOpen(true)}
+              aria-label="Search films and credits (Press S)"
+              className="inline-flex items-center gap-2 md:mt-2 min-h-[34px] px-2.5 md:px-3 py-1.5 font-mono text-[0.62rem] md:text-[0.7rem] uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Search size={12} aria-hidden="true" />
+              <span>Search</span>
+              <span className="hidden md:inline text-ink-dim/70 border-l border-ink-faint pl-2">S</span>
+            </button>
           </nav>
         </div>
-        <div className="bottom hidden md:block">
+        <div className="bottom hidden md:flex md:flex-col gap-3">
+          <div className="font-mono text-[0.58rem] uppercase tracking-[0.13em] text-ink-dim/80 leading-relaxed">
+            <span className="block text-ink-dim mb-0.5">Shortcuts</span>
+            <span>S Search · ↑↓ Archive · Esc Close</span>
+          </div>
           <span className="font-mono text-[0.6rem] uppercase tracking-[0.15em] text-ink-dim">Folio © {new Date().getFullYear()}</span>
         </div>
       </aside>
@@ -94,6 +193,14 @@ export default function Layout({ children }: { children: ReactNode }) {
             <a href="https://letterboxd.com/hussainrates5_5/" target="_blank" rel="noopener noreferrer" className="hover:text-ink transition-colors">Letterboxd</a>
             <a href="https://www.youtube.com/@HussainwithaCyber-shot/featured" target="_blank" rel="noopener noreferrer" className="hover:text-ink transition-colors">YouTube</a>
             <a href="https://www.instagram.com/hussainwithacybershot" target="_blank" rel="noopener noreferrer" className="hover:text-ink transition-colors">Instagram</a>
+            <Link
+              to="/studio-dashboard"
+              className={`nav-link-cinematic hover:text-ink whitespace-nowrap ${
+                isGlitchingNav ? 'nav-link-glitching' : ''
+              }`}
+            >
+              Studio Dashboard
+            </Link>
           </div>
         </footer>
       </main>
@@ -108,6 +215,8 @@ export default function Layout({ children }: { children: ReactNode }) {
       >
         <ArrowUp size={20} />
       </button>
+
+      <GlobalSearchModal isOpen={searchOpen} onClose={() => setSearchOpen(false)} />
     </div>
   );
 }
