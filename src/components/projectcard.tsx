@@ -3,8 +3,10 @@ import { Link } from 'react-router-dom';
 import { extractdriveid } from '../utils/helpers';
 import { getProjectSlug } from '../utils/seo';
 import { project } from '../data/projects';
-import { Clock, FileText, Layers, Maximize2, Eye, ArrowUpRight } from 'lucide-react';
+import { Clock, FileText, Layers, Maximize2, Eye, ArrowUpRight, Scissors } from 'lucide-react';
 import ProjectLightbox, { LightboxTab } from './project-lightbox';
+import { BreakableTitle } from './breakable-title';
+import CommentaryWaveformPreview from './commentary-waveform-preview';
 
 export function getProjectAnchorId(title: string): string {
   return title
@@ -17,12 +19,15 @@ export default function Projectcard({
   data,
   index = 0,
   isActive = false,
+  allProjects,
 }: {
   data: project;
   index?: number;
   isActive?: boolean;
+  allProjects?: project[];
 }) {
   const [lightboxTab, setLightboxTab] = useState<LightboxTab | null>(null);
+  const [openCommentaryOnLaunch, setOpenCommentaryOnLaunch] = useState(false);
   const [inlineLoaded, setInlineLoaded] = useState<{ script: boolean; storyboard: boolean }>({
     script: false,
     storyboard: false,
@@ -101,6 +106,9 @@ export default function Projectcard({
   const storyboardid = data.storyboardpdfurl ? extractdriveid(data.storyboardpdfurl) : null;
   const hasScript = Boolean(scriptid);
   const hasStoryboard = Boolean(storyboardid);
+  const hasDirectorCommentary = Boolean(
+    data.isDirectorsCut || (data.commentaryAudioUrl || '').trim()
+  );
   const panelCount = 1 + (hasScript ? 1 : 0) + (hasStoryboard ? 1 : 0);
 
   const calcProgress = () => {
@@ -194,6 +202,15 @@ export default function Projectcard({
                     <span className="font-mono text-xs text-ink-dim">YouTube Release</span>
                   </>
                 )}
+                {data.isDirectorsCut && (
+                  <span
+                    className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-accent/15 border border-accent text-accent font-mono text-[0.65rem] uppercase tracking-[0.14em] whitespace-nowrap shrink-0"
+                    title="Director's Cut Edition"
+                  >
+                    <Scissors size={11} className="shrink-0" aria-hidden="true" />
+                    <span>Director&apos;s Cut</span>
+                  </span>
+                )}
                 {isActive && (
                   <>
                     <span className="font-mono text-xs text-ink-dim" aria-hidden="true">
@@ -234,19 +251,18 @@ export default function Projectcard({
               </div>
 
               <h2
-                className="font-display text-[clamp(1.5rem,3.5vw,3.5rem)] leading-[0.92] tracking-[-0.04em] mb-4 group cursor-pointer break-words text-balance"
-                style={{ position: 'relative', display: 'inline-block' }}
+                className="font-display text-[clamp(1.35rem,3.4vw,3.25rem)] leading-[0.95] tracking-[-0.04em] mb-4 group cursor-pointer break-words [overflow-wrap:anywhere] block w-full max-w-full relative"
                 onClick={() => setLightboxTab('video')}
               >
                 <span className="relative z-10 transition-colors duration-300 group-hover:text-transparent group-hover:bg-clip-text group-hover:bg-gradient-to-r group-hover:from-accent group-hover:to-ink">
-                  {data.title.split('|').map((part, index) =>
-                    index === 0 ? (
-                      <span key={index} className="uppercase">
-                        {part}
+                  {data.title.split('|').map((part, partIndex) =>
+                    partIndex === 0 ? (
+                      <span key={partIndex} className="uppercase">
+                        <BreakableTitle text={part} />
                       </span>
                     ) : (
-                      <span key={index} className="lowercase">
-                        |{part}
+                      <span key={partIndex} className="lowercase">
+                        |<BreakableTitle text={part} />
                       </span>
                     )
                   )}
@@ -513,7 +529,11 @@ export default function Projectcard({
 
             {/* Motion Sequence Panel (adapts cleanly to full widescreen when video-only) */}
             <div
-              className={`bg-[#151518] border border-ink-faint flex flex-col relative transition-[transform,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.015] hover:-translate-y-0.5 hover:border-ink/40 z-10 hover:z-20 ${
+              className={`bg-[#151518] border flex flex-col relative transition-[transform,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.015] hover:-translate-y-0.5 z-10 hover:z-20 ${
+                data.isDirectorsCut
+                  ? 'border-accent/55 hover:border-accent'
+                  : 'border-ink-faint hover:border-ink/40'
+              } ${
                 panelCount === 1 ? 'aspect-video max-h-[540px] w-full' : 'h-[310px] lg:h-auto'
               }`}
             >
@@ -554,13 +574,36 @@ export default function Projectcard({
                   </div>
                 )}
                 <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
-                <div className="absolute inset-0 flex items-center justify-center">
+                {data.isDirectorsCut && (
+                  <div className="pointer-events-none absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#0c0c0e]/90 border border-accent text-accent font-mono text-[0.6rem] uppercase tracking-[0.14em] backdrop-blur-xs">
+                    <Scissors size={10} className="shrink-0" aria-hidden="true" />
+                    <span>Director&apos;s Cut</span>
+                  </div>
+                )}
+                <div
+                  className={`absolute inset-0 flex items-center justify-center ${
+                    hasDirectorCommentary ? 'pb-16' : ''
+                  }`}
+                >
                   <div className="w-[64px] h-[64px] border border-ink-dim rounded-full flex items-center justify-center bg-black/35 backdrop-blur-[4px] transition-transform duration-300 group-hover:scale-110 group-hover:border-accent">
                     <svg width="20" height="20" viewBox="0 0 24 24" fill="var(--color-ink)">
                       <path d="M5 3l14 9-14 9V3z"></path>
                     </svg>
                   </div>
                 </div>
+                {hasDirectorCommentary && (
+                  <CommentaryWaveformPreview
+                    id={data.id || getProjectAnchorId(data.title)}
+                    title={shortTitle}
+                    commentaryAudioUrl={data.commentaryAudioUrl}
+                    directorNote={data.directorNote}
+                    description={data.description}
+                    onOpenFullCommentary={() => {
+                      setOpenCommentaryOnLaunch(true);
+                      setLightboxTab('video');
+                    }}
+                  />
+                )}
               </div>
             </div>
           </div>
@@ -571,7 +614,12 @@ export default function Projectcard({
         <ProjectLightbox
           item={data}
           initialTab={lightboxTab}
-          onClose={() => setLightboxTab(null)}
+          allProjects={allProjects}
+          initialCommentaryOpen={openCommentaryOnLaunch}
+          onClose={() => {
+            setLightboxTab(null);
+            setOpenCommentaryOnLaunch(false);
+          }}
         />
       )}
     </>

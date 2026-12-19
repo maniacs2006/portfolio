@@ -37,14 +37,16 @@ const LEFT_BRANCH_NODES: LeafPoint[] = [
 
 const LEAF_PATH = 'M 0 -5.2 C 2.3 -2.6 2.3 2.6 0 5.2 C -2.3 2.6 -2.3 -2.6 0 -5.2 Z';
 
-function LaurelWreathSvg({
+export function LaurelWreathSvg({
   year,
   category,
   indexLabel,
+  className = 'w-[78px] h-[54px]',
 }: {
   year: number;
   category: LaurelCategory;
   indexLabel: string;
+  className?: string;
 }) {
   const isAward = category === 'award';
   const isFinalist = category === 'finalist';
@@ -106,7 +108,7 @@ function LaurelWreathSvg({
   return (
     <svg
       viewBox="0 0 120 84"
-      className={`w-[78px] h-[54px] shrink-0 ${branchStrokeClass}`}
+      className={`${className} shrink-0 ${branchStrokeClass}`}
       role="img"
       aria-label={`${centerKicker} festival laurel ${year} (${indexLabel})`}
     >
@@ -273,7 +275,7 @@ export default function FestivalLaurels({
             <div
               key={`${laurel.raw}-${idx}`}
               role="listitem"
-              className="flex items-center gap-3.5 pr-5 pl-4 first:pl-0 last:pr-0 py-1.5 shrink-0 min-w-[235px] max-w-[320px] hover:bg-white/[0.02] transition-colors duration-200"
+              className="flex items-center gap-3 pr-4 pl-3.5 first:pl-0 last:pr-0 py-1.5 shrink-0 min-w-[205px] max-w-[265px] sm:min-w-[235px] sm:max-w-[320px] hover:bg-white/[0.02] transition-colors duration-200"
             >
               <LaurelWreathSvg
                 year={laurel.year}

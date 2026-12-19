@@ -1,443 +1,556 @@
-import { useState, useEffect, useCallback } from 'react';
-import { RefreshCw, TrendingUp, AlertCircle } from 'lucide-react';
-import {
-  fetchStudioAnalytics,
-  AnalyticsRange,
-  StudioAnalyticsSnapshot,
-} from '../services/mockAnalyticsService';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { RefreshCw, ExternalLink, AlertCircle, Scissors } from 'lucide-react';
+import type { project } from '../data/projects';
 
-type MetricMode = 'views' | 'subscribers';
+type SortMetric = 'views' | 'likes' | 'comments' | 'engagement';
+
+interface YouTubeStatsApiPayload {
+  ok?: boolean;
+  videoId?: string;
+  viewCount?: number | null;
+  likeCount?: number | null;
+  commentCount?: number | null;
+  durationSeconds?: number | null;
+  publishedAt?: string | null;
+  engagementRatePct?: number | null;
+  source?: 'youtube-data-api-v3' | 'youtube-public-metadata';
+  fetchedAt?: string;
+}
+
+interface FilmMetricRow {
+  id: string;
+  title: string;
+  shortTitle: string;
+  year: number;
+  youtubevideoid: string;
+  published: boolean;
+  isDirectorsCut: boolean;
+  hasScript: boolean;
+  hasStoryboard: boolean;
+  viewCount: number | null;
+  likeCount: number | null;
+  commentCount: number | null;
+  durationSeconds: number | null;
+  engagementRatePct: number | null;
+  source: 'youtube-data-api-v3' | 'youtube-public-metadata' | 'unavailable';
+}
 
 interface StudioAnalyticsCardProps {
   channelHandle: string;
-  filmTitles: string[];
-  filmCount: number;
+  films: Array<project & { id: string }>;
+  messagesCount: number;
+  unreadMessagesCount: number;
   dispatchSubscribersCount: number;
 }
 
-function formatCompactNumber(value: number): string {
+const MAX_FETCHED_VIDEOS = 12;
+
+function formatNumber(value: number | null): string {
+  if (value === null || !Number.isFinite(value)) return '—';
   return value.toLocaleString('en-US');
+}
+
+function formatDurationMinutes(seconds: number | null): string {
+  if (!seconds || !Number.isFinite(seconds) || seconds <= 0) return '—';
+  const mins = Math.floor(seconds / 60);
+  const secs = Math.floor(seconds % 60);
+  return `${mins}:${String(secs).padStart(2, '0')}`;
 }
 
 export default function StudioAnalyticsCard({
   channelHandle,
-  filmTitles,
-  filmCount,
+  films,
+  messagesCount,
+  unreadMessagesCount,
   dispatchSubscribersCount,
 }: StudioAnalyticsCardProps) {
-  const [range, setRange] = useState<AnalyticsRange>('30d');
-  const [metricMode, setMetricMode] = useState<MetricMode>('views');
-  const [snapshot, setSnapshot] = useState<StudioAnalyticsSnapshot | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [sortMetric, setSortMetric] = useState<SortMetric>('views');
+  const [statsByVideoId, setStatsByVideoId] = useState<Record<string, YouTubeStatsApiPayload | null>>({});
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [hoveredIndex, setHoveredIndex] = useState<number | null>(null);
+  const [lastUpdated, setLastUpdated] = useState<string | null>(null);
+  const [dataSources, setDataSources] = useState<string[]>([]);
 
-  const topThreeTitlesKey = filmTitles.slice(0, 3).join('\u0000');
+  const uniqueVideoIdsKey = useMemo(() => {
+    const ids = Array.from(
+      new Set(
+        films
+          .map((f) => f.youtubevideoid?.trim())
+          .filter((id): id is string => Boolean(id && /^[a-zA-Z0-9_-]{6,20}$/.test(id)))
+      )
+    ).slice(0, MAX_FETCHED_VIDEOS);
+    return ids.join(',');
+  }, [films]);
 
-  const loadAnalytics = useCallback(async () => {
-    setLoading(true);
-    setError('');
-    try {
-      const titles = topThreeTitlesKey ? topThreeTitlesKey.split('\u0000') : [];
-      const data = await fetchStudioAnalytics({
-        range,
-        channelHandle,
-        filmTitles: titles,
-      });
-      setSnapshot(data);
-      setHoveredIndex(data.series.length - 1);
-    } catch {
-      setError('Unable to load channel analytics metrics.');
-    } finally {
-      setLoading(false);
-    }
-  }, [range, channelHandle, topThreeTitlesKey]);
+  const loadLiveStats = useCallback(
+    async (forceRefresh = false) => {
+      const videoIds = uniqueVideoIdsKey ? uniqueVideoIdsKey.split(',').filter(Boolean) : [];
+      if (videoIds.length === 0) {
+        setStatsByVideoId({});
+        setDataSources([]);
+        setLastUpdated(
+          new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+        );
+        return;
+      }
+
+      setLoading(true);
+      setError('');
+
+      try {
+        const results = await Promise.allSettled(
+          videoIds.map(async (videoId) => {
+            const url = `/api/youtube-stats?videoId=${encodeURIComponent(videoId)}${forceRefresh ? '&refresh=1' : ''}`;
+            const res = await fetch(url);
+            if (!res.ok) {
+              return { videoId, payload: null as YouTubeStatsApiPayload | null };
+            }
+            const payload = (await res.json()) as YouTubeStatsApiPayload;
+            return {
+              videoId,
+              payload: payload?.ok ? payload : null,
+            };
+          })
+        );
+
+        const nextMap: Record<string, YouTubeStatsApiPayload | null> = {};
+        const seenSources = new Set<string>();
+        let successCount = 0;
+
+        for (const result of results) {
+          if (result.status === 'fulfilled') {
+            nextMap[result.value.videoId] = result.value.payload;
+            if (result.value.payload) {
+              successCount += 1;
+              if (result.value.payload.source) {
+                seenSources.add(result.value.payload.source);
+              }
+            }
+          }
+        }
+
+        setStatsByVideoId(nextMap);
+        setDataSources(Array.from(seenSources));
+        setLastUpdated(
+          new Date().toLocaleTimeString('en-US', { hour: '2-digit', minute: '2-digit' })
+        );
+
+        if (successCount === 0 && videoIds.length > 0) {
+          setError('Live YouTube metrics could not be reached right now. Showing live Firestore catalog counts.');
+        }
+      } catch {
+        setError('Unable to reach /api/youtube-stats. Showing live Firestore counts.');
+      } finally {
+        setLoading(false);
+      }
+    },
+    [uniqueVideoIdsKey]
+  );
 
   useEffect(() => {
-    void loadAnalytics();
-  }, [loadAnalytics]);
+    void loadLiveStats(false);
+  }, [loadLiveStats]);
 
-  const series = snapshot?.series ?? [];
-  const activeIndex =
-    hoveredIndex !== null && hoveredIndex < series.length
-      ? hoveredIndex
-      : Math.max(0, series.length - 1);
-  const activePoint = series[activeIndex];
+  const rows: FilmMetricRow[] = useMemo(() => {
+    return films.map((film) => {
+      const stats = statsByVideoId[film.youtubevideoid] ?? null;
+      return {
+        id: film.id,
+        title: film.title,
+        shortTitle: film.title.split('|')[0].trim(),
+        year: film.year,
+        youtubevideoid: film.youtubevideoid,
+        published: film.published !== false,
+        isDirectorsCut: Boolean(film.isDirectorsCut),
+        hasScript: Boolean(film.scriptpdfurl?.trim()),
+        hasStoryboard: Boolean(film.storyboardpdfurl?.trim()),
+        viewCount: typeof stats?.viewCount === 'number' ? stats.viewCount : null,
+        likeCount: typeof stats?.likeCount === 'number' ? stats.likeCount : null,
+        commentCount: typeof stats?.commentCount === 'number' ? stats.commentCount : null,
+        durationSeconds: typeof stats?.durationSeconds === 'number' ? stats.durationSeconds : null,
+        engagementRatePct:
+          typeof stats?.engagementRatePct === 'number' ? stats.engagementRatePct : null,
+        source: stats?.source ?? 'unavailable',
+      };
+    });
+  }, [films, statsByVideoId]);
 
-  // SVG chart coordinate math
-  const chartWidth = 760;
-  const chartHeight = 200;
-  const padLeft = 10;
-  const padRight = 10;
-  const padTop = 18;
-  const padBottom = 16;
-  const plotWidth = chartWidth - padLeft - padRight;
-  const plotHeight = chartHeight - padTop - padBottom;
+  const sortedRows = useMemo(() => {
+    const getVal = (row: FilmMetricRow): number => {
+      if (sortMetric === 'views') return row.viewCount ?? -1;
+      if (sortMetric === 'likes') return row.likeCount ?? -1;
+      if (sortMetric === 'comments') return row.commentCount ?? -1;
+      return row.engagementRatePct ?? -1;
+    };
+    return [...rows].sort((a, b) => getVal(b) - getVal(a) || b.year - a.year);
+  }, [rows, sortMetric]);
 
-  const metricValues = series.map((pt) =>
-    metricMode === 'views' ? pt.views : pt.subscribersTotal
-  );
-  const rawMin = metricValues.length > 0 ? Math.min(...metricValues) : 0;
-  const rawMax = metricValues.length > 0 ? Math.max(...metricValues) : 100;
-  const minVal = metricMode === 'views' ? 0 : Math.max(0, Math.floor(rawMin * 0.9));
-  const maxVal = Math.max(minVal + 1, Math.ceil(rawMax * 1.08));
+  const aggregates = useMemo(() => {
+    let totalViews = 0;
+    let totalLikes = 0;
+    let totalComments = 0;
+    let viewsWithData = 0;
+    let likesWithData = 0;
+    let commentsWithData = 0;
+    let publishedCount = 0;
+    let directorsCutCount = 0;
+    let scriptsCount = 0;
+    let storyboardsCount = 0;
+    let totalRuntimeSeconds = 0;
 
-  const coords = series.map((pt, idx) => {
-    const val = metricMode === 'views' ? pt.views : pt.subscribersTotal;
-    const x =
-      series.length <= 1
-        ? padLeft + plotWidth / 2
-        : padLeft + (idx / (series.length - 1)) * plotWidth;
-    const ratio = (val - minVal) / (maxVal - minVal);
-    const y = padTop + plotHeight - ratio * plotHeight;
-    return { x, y, val, pt };
-  });
+    for (const row of rows) {
+      if (row.published) publishedCount += 1;
+      if (row.isDirectorsCut) directorsCutCount += 1;
+      if (row.hasScript) scriptsCount += 1;
+      if (row.hasStoryboard) storyboardsCount += 1;
+      if (row.viewCount !== null) {
+        totalViews += row.viewCount;
+        viewsWithData += 1;
+      }
+      if (row.likeCount !== null) {
+        totalLikes += row.likeCount;
+        likesWithData += 1;
+      }
+      if (row.commentCount !== null) {
+        totalComments += row.commentCount;
+        commentsWithData += 1;
+      }
+      if (row.durationSeconds !== null) {
+        totalRuntimeSeconds += row.durationSeconds;
+      }
+    }
 
-  const linePath =
-    coords.length > 0
-      ? coords.map((c, idx) => `${idx === 0 ? 'M' : 'L'} ${c.x.toFixed(1)} ${c.y.toFixed(1)}`).join(' ')
-      : '';
+    const engagementRatePct =
+      totalViews > 0 && (likesWithData > 0 || commentsWithData > 0)
+        ? Number((((totalLikes + totalComments) / totalViews) * 100).toFixed(1))
+        : null;
 
-  const areaPath =
-    coords.length > 0
-      ? `${linePath} L ${coords[coords.length - 1].x.toFixed(1)} ${(padTop + plotHeight).toFixed(1)} L ${coords[0].x.toFixed(1)} ${(padTop + plotHeight).toFixed(1)} Z`
-      : '';
+    return {
+      totalViews,
+      totalLikes,
+      totalComments,
+      viewsWithData,
+      likesWithData,
+      commentsWithData,
+      engagementRatePct,
+      publishedCount,
+      directorsCutCount,
+      scriptsCount,
+      storyboardsCount,
+      totalRuntimeSeconds,
+    };
+  }, [rows]);
 
-  const rangeLabel =
-    range === '30d' ? 'Last 30 Days' : range === '90d' ? 'Last 90 Days' : 'Last 12 Months';
+  const maxBarValue = useMemo(() => {
+    let max = 0;
+    for (const row of sortedRows) {
+      const value =
+        sortMetric === 'views'
+          ? row.viewCount ?? 0
+          : sortMetric === 'likes'
+            ? row.likeCount ?? 0
+            : sortMetric === 'comments'
+              ? row.commentCount ?? 0
+              : row.engagementRatePct ?? 0;
+      if (value > max) max = value;
+    }
+    return max;
+  }, [sortedRows, sortMetric]);
+
+  const sourceLabel = useMemo(() => {
+    if (dataSources.includes('youtube-data-api-v3')) {
+      return 'YouTube Data API v3 · Live Firestore';
+    }
+    if (dataSources.includes('youtube-public-metadata')) {
+      return 'YouTube Live Metadata · Live Firestore';
+    }
+    return 'Live Firestore';
+  }, [dataSources]);
+
+  const metricTabs: Array<{ id: SortMetric; label: string }> = [
+    { id: 'views', label: 'Views' },
+    { id: 'likes', label: 'Likes' },
+    { id: 'comments', label: 'Comments' },
+    { id: 'engagement', label: 'Engagement %' },
+  ];
 
   return (
     <section
-      aria-label="Channel Performance Analytics"
+      aria-label="Live Studio & Channel Analytics"
       className="bg-[#151518] border border-ink-faint"
     >
-      {/* Card Header & Interactive Controls */}
+      {/* Header */}
       <div className="px-6 py-5 border-b border-ink-faint flex flex-col lg:flex-row lg:items-center justify-between gap-4">
         <div className="min-w-0">
           <div className="flex flex-wrap items-center gap-2 font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim mb-1.5">
-            <span className="text-accent">Channel Analytics</span>
+            <span className="text-accent">Live Analytics</span>
             <span aria-hidden="true">·</span>
-            <span className="truncate max-w-[260px]">{channelHandle || '@HussainwithaCyber-shot'}</span>
+            <span className="truncate max-w-[260px]">
+              {channelHandle || '@HussainwithaCyber-shot'}
+            </span>
             <span aria-hidden="true">·</span>
-            <span>Mock Analytics Service</span>
+            <span>{sourceLabel}</span>
           </div>
           <h2 className="font-display text-xl md:text-2xl uppercase tracking-[-0.02em] text-ink">
-            Audience &amp; Reach Overview
+            Audience &amp; Studio Overview
           </h2>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div
-            role="group"
-            aria-label="Analytics timeframe"
-            className="inline-flex items-center border border-ink-faint bg-[#0c0c0e] p-0.5"
-          >
-            {(['30d', '90d', '12m'] as AnalyticsRange[]).map((option) => (
-              <button
-                key={option}
-                type="button"
-                onClick={() => setRange(option)}
-                className={`min-h-[34px] px-3 font-mono text-[0.65rem] uppercase tracking-[0.12em] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink ${
-                  range === option
-                    ? 'bg-ink text-bg'
-                    : 'text-ink-dim hover:text-ink'
-                }`}
-              >
-                {option.toUpperCase()}
-              </button>
-            ))}
-          </div>
-
+        <div className="flex flex-wrap items-center gap-2.5 shrink-0">
+          {lastUpdated && (
+            <span className="font-mono text-[0.62rem] uppercase tracking-[0.12em] text-ink-dim tabular-nums whitespace-nowrap">
+              Updated {lastUpdated}
+            </span>
+          )}
           <button
             type="button"
-            onClick={() => void loadAnalytics()}
+            onClick={() => void loadLiveStats(true)}
             disabled={loading}
             className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.12em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink"
-            aria-label="Refresh analytics"
+            aria-label="Refresh live YouTube and Firestore stats"
           >
             <RefreshCw size={12} className={loading ? 'animate-spin' : ''} aria-hidden="true" />
-            <span>Refresh</span>
+            <span>{loading ? 'Refreshing...' : 'Refresh'}</span>
           </button>
         </div>
       </div>
 
-      {error ? (
-        <div className="p-6 flex items-center justify-between gap-4 font-mono text-xs text-accent">
-          <div className="flex items-center gap-2">
-            <AlertCircle size={15} />
-            <span>{error}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => void loadAnalytics()}
-            className="min-h-[36px] px-3.5 py-1.5 border border-accent/60 text-accent hover:bg-accent hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
-          >
-            Retry
-          </button>
+      {error && (
+        <div className="px-6 py-3 border-b border-ink-faint bg-[#121215] flex items-center gap-2 font-mono text-[0.68rem] text-accent">
+          <AlertCircle size={14} className="shrink-0" aria-hidden="true" />
+          <span>{error}</span>
         </div>
-      ) : loading && !snapshot ? (
-        <div className="p-6 space-y-6 animate-pulse">
-          <div className="grid grid-cols-2 lg:grid-cols-4 gap-6">
-            {[0, 1, 2, 3].map((item) => (
-              <div key={item} className="space-y-2">
-                <div className="h-3 w-24 bg-[#0c0c0e]" />
-                <div className="h-8 w-28 bg-[#0c0c0e]" />
-                <div className="h-3 w-20 bg-[#0c0c0e]" />
-              </div>
-            ))}
+      )}
+
+      {/* 4-Column Live KPI Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-b border-ink-faint divide-y sm:divide-y-0 sm:divide-x divide-ink-faint">
+        <div className="p-6">
+          <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-2">
+            Total YouTube Views
+          </span>
+          <div className="font-display text-3xl text-ink tabular-nums tracking-tight">
+            {loading && aggregates.viewsWithData === 0
+              ? '—'
+              : aggregates.viewsWithData > 0
+                ? formatNumber(aggregates.totalViews)
+                : '—'}
           </div>
-          <div className="h-[200px] w-full bg-[#0c0c0e]" />
+          <div className="mt-2 font-mono text-[0.65rem] text-ink-dim tabular-nums">
+            {aggregates.viewsWithData} of {Math.min(films.length, MAX_FETCHED_VIDEOS)} films reporting
+          </div>
         </div>
-      ) : snapshot ? (
-        <>
-          {/* 4-Column Hairline-Separated KPI Strip (Zero Nested Cards) */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 border-b border-ink-faint divide-y sm:divide-y-0 sm:divide-x divide-ink-faint">
-            <div className="p-6">
-              <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-2">
-                Total Video Views
-              </span>
-              <div className="font-display text-3xl text-ink tabular-nums tracking-tight">
-                {formatCompactNumber(snapshot.summary.totalViews)}
-              </div>
-              <div className="mt-2 font-mono text-[0.65rem] text-ink-dim tabular-nums flex items-center gap-1.5">
-                <TrendingUp size={12} className="text-accent shrink-0" aria-hidden="true" />
-                <span className="text-accent">+{snapshot.summary.viewsGrowthPct}%</span>
-                <span>({formatCompactNumber(snapshot.summary.periodViews)} in {range.toUpperCase()})</span>
-              </div>
-            </div>
 
-            <div className="p-6">
-              <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-2">
-                YouTube Subscribers
-              </span>
-              <div className="font-display text-3xl text-ink tabular-nums tracking-tight">
-                {formatCompactNumber(snapshot.summary.subscribersTotal)}
-              </div>
-              <div className="mt-2 font-mono text-[0.65rem] text-ink-dim tabular-nums flex items-center gap-1.5">
-                <span className="text-accent">+{formatCompactNumber(snapshot.summary.subscribersGained)}</span>
-                <span>(+{snapshot.summary.subscribersGrowthPct}% over {rangeLabel.toLowerCase()})</span>
-              </div>
-            </div>
-
-            <div className="p-6">
-              <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-2">
-                Watch Time ({range.toUpperCase()})
-              </span>
-              <div className="font-display text-3xl text-ink tabular-nums tracking-tight">
-                {formatCompactNumber(snapshot.summary.watchTimeHours)} hrs
-              </div>
-              <div className="mt-2 font-mono text-[0.65rem] text-ink-dim tabular-nums">
-                Avg view duration: {snapshot.summary.avgViewDuration}
-              </div>
-            </div>
-
-            <div className="p-6">
-              <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-2">
-                Studio Catalog &amp; List
-              </span>
-              <div className="font-display text-3xl text-ink tabular-nums tracking-tight">
-                {filmCount} {filmCount === 1 ? 'Film' : 'Films'}
-              </div>
-              <div className="mt-2 font-mono text-[0.65rem] text-ink-dim tabular-nums">
-                {dispatchSubscribersCount} Dispatch newsletter subscriber{dispatchSubscribersCount === 1 ? '' : 's'}
-              </div>
-            </div>
+        <div className="p-6">
+          <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-2">
+            Likes &amp; Engagement
+          </span>
+          <div className="font-display text-3xl text-ink tabular-nums tracking-tight">
+            {aggregates.likesWithData > 0 ? formatNumber(aggregates.totalLikes) : '—'}
           </div>
-
-          {/* Interactive Growth Over Time Chart */}
-          <div className="p-6 border-b border-ink-faint">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
-              <div className="flex flex-wrap items-center gap-3">
-                <div
-                  role="group"
-                  aria-label="Chart metric selector"
-                  className="inline-flex items-center border border-ink-faint bg-[#0c0c0e] p-0.5"
-                >
-                  <button
-                    type="button"
-                    onClick={() => setMetricMode('views')}
-                    className={`min-h-[34px] px-3.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink ${
-                      metricMode === 'views'
-                        ? 'bg-accent text-ink'
-                        : 'text-ink-dim hover:text-ink'
-                    }`}
-                  >
-                    Video Views
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setMetricMode('subscribers')}
-                    className={`min-h-[34px] px-3.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink ${
-                      metricMode === 'subscribers'
-                        ? 'bg-ink text-bg'
-                        : 'text-ink-dim hover:text-ink'
-                    }`}
-                  >
-                    Subscriber Growth
-                  </button>
-                </div>
-
-                {activePoint && (
-                  <div className="font-mono text-xs text-ink-dim tabular-nums flex flex-wrap items-center gap-2">
-                    <span className="text-ink">{activePoint.periodDetail}</span>
-                    <span aria-hidden="true">·</span>
-                    <span>{formatCompactNumber(activePoint.views)} views</span>
-                    <span aria-hidden="true">·</span>
-                    <span>
-                      {formatCompactNumber(activePoint.subscribersTotal)} subs (+
-                      {activePoint.newSubscribers})
-                    </span>
-                  </div>
-                )}
-              </div>
-
-              <span className="font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim tabular-nums whitespace-nowrap">
-                Updated {snapshot.generatedAt}
-              </span>
-            </div>
-
-            <div className="w-full overflow-x-auto">
-              <div className="min-w-[460px]">
-                <svg
-                  viewBox={`0 0 ${chartWidth} ${chartHeight}`}
-                  className="w-full h-[200px] overflow-visible"
-                  role="img"
-                  aria-label={
-                    metricMode === 'views'
-                      ? 'YouTube video views growth over time chart'
-                      : 'YouTube subscriber count growth over time chart'
-                  }
-                >
-                  <defs>
-                    <linearGradient id="studioMetricGradient" x1="0" y1="0" x2="0" y2="1">
-                      <stop
-                        offset="0%"
-                        stopColor={metricMode === 'views' ? '#ff3e00' : '#f0f0f2'}
-                        stopOpacity="0.28"
-                      />
-                      <stop
-                        offset="100%"
-                        stopColor={metricMode === 'views' ? '#ff3e00' : '#f0f0f2'}
-                        stopOpacity="0.01"
-                      />
-                    </linearGradient>
-                  </defs>
-
-                  {/* Horizontal Reference Gridlines */}
-                  {[0.25, 0.5, 0.75, 1].map((step) => {
-                    const y = padTop + plotHeight - step * plotHeight;
-                    return (
-                      <line
-                        key={step}
-                        x1={padLeft}
-                        x2={chartWidth - padRight}
-                        y1={y}
-                        y2={y}
-                        stroke="rgba(240, 240, 242, 0.08)"
-                        strokeDasharray="3 4"
-                      />
-                    );
-                  })}
-
-                  {/* Active Vertical Guide */}
-                  {coords[activeIndex] && (
-                    <line
-                      x1={coords[activeIndex].x}
-                      x2={coords[activeIndex].x}
-                      y1={padTop}
-                      y2={padTop + plotHeight}
-                      stroke="rgba(240, 240, 242, 0.2)"
-                      strokeWidth="1"
-                    />
-                  )}
-
-                  {/* Area Fill */}
-                  {areaPath && (
-                    <path d={areaPath} fill="url(#studioMetricGradient)" />
-                  )}
-
-                  {/* Trend Line */}
-                  {linePath && (
-                    <path
-                      d={linePath}
-                      fill="none"
-                      stroke={metricMode === 'views' ? '#ff3e00' : '#f0f0f2'}
-                      strokeWidth="2.25"
-                      strokeLinejoin="round"
-                      strokeLinecap="round"
-                    />
-                  )}
-
-                  {/* Interactive Data Nodes */}
-                  {coords.map((c, idx) => {
-                    const isActive = idx === activeIndex;
-                    const strokeColor = metricMode === 'views' ? '#ff3e00' : '#f0f0f2';
-                    return (
-                      <g key={c.pt.label}>
-                        <circle
-                          cx={c.x}
-                          cy={c.y}
-                          r={isActive ? 5.5 : 3.5}
-                          fill={isActive ? strokeColor : '#151518'}
-                          stroke={strokeColor}
-                          strokeWidth="2"
-                        />
-                        <circle
-                          cx={c.x}
-                          cy={c.y}
-                          r={20}
-                          fill="transparent"
-                          className="cursor-pointer"
-                          tabIndex={0}
-                          aria-label={`${c.pt.periodDetail}: ${formatCompactNumber(c.pt.views)} views, ${formatCompactNumber(c.pt.subscribersTotal)} subscribers`}
-                          onMouseEnter={() => setHoveredIndex(idx)}
-                          onFocus={() => setHoveredIndex(idx)}
-                          onClick={() => setHoveredIndex(idx)}
-                        />
-                      </g>
-                    );
-                  })}
-                </svg>
-
-                {/* X-Axis Labels */}
-                <div className="flex items-center justify-between pt-2 font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim tabular-nums">
-                  {series.map((pt, idx) => (
-                    <button
-                      key={pt.label}
-                      type="button"
-                      onClick={() => setHoveredIndex(idx)}
-                      className={`px-1 py-0.5 transition-colors cursor-pointer ${
-                        idx === activeIndex ? 'text-ink' : 'text-ink-dim hover:text-ink'
-                      }`}
-                    >
-                      {pt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
+          <div className="mt-2 font-mono text-[0.65rem] text-ink-dim tabular-nums">
+            {aggregates.commentsWithData > 0
+              ? `${formatNumber(aggregates.totalComments)} comments`
+              : 'No comments data'}
+            {aggregates.engagementRatePct !== null
+              ? ` · ${aggregates.engagementRatePct}% rate`
+              : ''}
           </div>
+        </div>
 
-          {/* Top Performing Videos Breakdown Strip */}
-          <div className="px-6 py-4 flex flex-col md:flex-row md:items-center justify-between gap-4">
-            <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim shrink-0">
-              Top Titles ({range.toUpperCase()})
+        <div className="p-6">
+          <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-2">
+            Archive Catalog
+          </span>
+          <div className="font-display text-3xl text-ink tabular-nums tracking-tight">
+            {films.length} {films.length === 1 ? 'Film' : 'Films'}
+          </div>
+          <div className="mt-2 font-mono text-[0.65rem] text-ink-dim tabular-nums">
+            {aggregates.publishedCount} live · {aggregates.directorsCutCount} Director&apos;s Cut
+            {aggregates.totalRuntimeSeconds > 0
+              ? ` · ${Math.round(aggregates.totalRuntimeSeconds / 60)} min total`
+              : ''}
+          </div>
+        </div>
+
+        <div className="p-6">
+          <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-2">
+            Audience &amp; Inbox
+          </span>
+          <div className="font-display text-3xl text-ink tabular-nums tracking-tight">
+            {formatNumber(dispatchSubscribersCount)}
+          </div>
+          <div className="mt-2 font-mono text-[0.65rem] text-ink-dim tabular-nums">
+            Dispatch subs · {messagesCount} inquiries
+            {unreadMessagesCount > 0 ? (
+              <span className="text-accent"> ({unreadMessagesCount} unread)</span>
+            ) : null}
+          </div>
+        </div>
+      </div>
+
+      {/* Interactive Per-Film Live Performance Bars */}
+      <div className="p-6 border-b border-ink-faint">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+          <div className="flex flex-wrap items-center gap-3">
+            <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim">
+              Compare Films By
             </span>
-            <div className="flex-1 grid grid-cols-1 md:grid-cols-3 gap-4 md:gap-6">
-              {snapshot.topVideos.map((video) => (
-                <div key={video.title} className="min-w-0">
-                  <div className="font-mono text-xs text-ink truncate" title={video.title}>
-                    {video.title}
-                  </div>
-                  <div className="font-mono text-[0.65rem] text-ink-dim tabular-nums mt-0.5">
-                    {formatCompactNumber(video.views)} views · {video.retentionPct}% avg retention
-                  </div>
-                </div>
+            <div
+              role="group"
+              aria-label="Sort performance metric"
+              className="inline-flex flex-wrap items-center border border-ink-faint bg-[#0c0c0e] p-0.5"
+            >
+              {metricTabs.map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setSortMetric(tab.id)}
+                  className={`min-h-[32px] px-3 font-mono text-[0.63rem] uppercase tracking-[0.1em] transition-colors cursor-pointer whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink ${
+                    sortMetric === tab.id
+                      ? tab.id === 'views'
+                        ? 'bg-accent text-ink'
+                        : 'bg-ink text-bg'
+                      : 'text-ink-dim hover:text-ink'
+                  }`}
+                >
+                  {tab.label}
+                </button>
               ))}
             </div>
           </div>
-        </>
-      ) : null}
+
+          <span className="font-mono text-[0.62rem] uppercase tracking-[0.12em] text-ink-dim tabular-nums">
+            {aggregates.scriptsCount} scripts · {aggregates.storyboardsCount} storyboards attached
+          </span>
+        </div>
+
+        {films.length === 0 ? (
+          <p className="font-mono text-xs text-ink-dim py-4">
+            No films in Firestore yet. Import baseline films or sync YouTube below to view live metrics.
+          </p>
+        ) : (
+          <div className="space-y-3">
+            {sortedRows.map((row) => {
+              const rawValue =
+                sortMetric === 'views'
+                  ? row.viewCount
+                  : sortMetric === 'likes'
+                    ? row.likeCount
+                    : sortMetric === 'comments'
+                      ? row.commentCount
+                      : row.engagementRatePct;
+              const widthPct =
+                rawValue !== null && maxBarValue > 0
+                  ? Math.max(4, Math.min(100, (rawValue / maxBarValue) * 100))
+                  : 0;
+              const valueLabel =
+                rawValue === null
+                  ? loading
+                    ? '...'
+                    : 'N/A'
+                  : sortMetric === 'engagement'
+                    ? `${rawValue}%`
+                    : formatNumber(rawValue);
+
+              return (
+                <div
+                  key={row.id}
+                  className="grid grid-cols-1 md:grid-cols-[minmax(0,220px)_1fr_auto] items-center gap-2 md:gap-4"
+                >
+                  <div className="min-w-0 flex items-center gap-2">
+                    <span className="font-mono text-xs text-ink truncate" title={row.title}>
+                      {row.shortTitle}
+                    </span>
+                    {row.isDirectorsCut && (
+                      <Scissors
+                        size={11}
+                        className="text-accent shrink-0"
+                        aria-label="Director's Cut"
+                      />
+                    )}
+                  </div>
+
+                  <div className="h-6 w-full bg-[#0c0c0e] border border-ink-faint/70 relative overflow-hidden">
+                    {widthPct > 0 && (
+                      <div
+                        className={`h-full transition-all duration-300 ${
+                          sortMetric === 'views' ? 'bg-accent/80' : 'bg-ink/75'
+                        }`}
+                        style={{ width: `${widthPct}%` }}
+                      />
+                    )}
+                  </div>
+
+                  <div className="flex items-center justify-between md:justify-end gap-3 font-mono text-xs tabular-nums min-w-[110px]">
+                    <span className={rawValue === null ? 'text-ink-dim' : 'text-ink'}>
+                      {valueLabel}
+                    </span>
+                    <a
+                      href={`https://www.youtube.com/watch?v=${row.youtubevideoid}`}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="text-ink-dim hover:text-ink transition-colors"
+                      aria-label={`Open ${row.shortTitle} on YouTube`}
+                      title="Watch on YouTube"
+                    >
+                      <ExternalLink size={12} />
+                    </a>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </div>
+
+      {/* Single-Datum Per-Film Stats Table */}
+      {sortedRows.length > 0 && (
+        <div className="overflow-x-auto">
+          <table className="w-full text-left border-collapse font-mono text-[0.68rem]">
+            <thead>
+              <tr className="border-b border-ink-faint text-ink-dim uppercase tracking-[0.12em]">
+                <th className="px-6 py-3 font-normal">Film</th>
+                <th className="px-4 py-3 font-normal text-right">Year</th>
+                <th className="px-4 py-3 font-normal text-right">Length</th>
+                <th className="px-4 py-3 font-normal text-right">Views</th>
+                <th className="px-4 py-3 font-normal text-right">Likes</th>
+                <th className="px-4 py-3 font-normal text-right">Comments</th>
+                <th className="px-6 py-3 font-normal text-right">Engagement</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-ink-faint/60">
+              {sortedRows.map((row) => (
+                <tr key={row.id} className="hover:bg-[#19191d] transition-colors">
+                  <td className="px-6 py-3 text-ink max-w-[260px] truncate" title={row.title}>
+                    {row.shortTitle}
+                    {row.isDirectorsCut ? (
+                      <span className="ml-2 text-accent uppercase tracking-[0.1em] text-[0.58rem]">
+                        DC
+                      </span>
+                    ) : null}
+                  </td>
+                  <td className="px-4 py-3 text-right text-ink-dim tabular-nums">{row.year}</td>
+                  <td className="px-4 py-3 text-right text-ink-dim tabular-nums">
+                    {formatDurationMinutes(row.durationSeconds)}
+                  </td>
+                  <td className="px-4 py-3 text-right text-ink tabular-nums">
+                    {formatNumber(row.viewCount)}
+                  </td>
+                  <td className="px-4 py-3 text-right text-ink-dim tabular-nums">
+                    {formatNumber(row.likeCount)}
+                  </td>
+                  <td className="px-4 py-3 text-right text-ink-dim tabular-nums">
+                    {formatNumber(row.commentCount)}
+                  </td>
+                  <td className="px-6 py-3 text-right text-ink-dim tabular-nums">
+                    {row.engagementRatePct !== null ? `${row.engagementRatePct}%` : '—'}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      )}
     </section>
   );
 }

@@ -9,14 +9,18 @@ export type project = {
   year: number;
   dateAdded: string;
   duration?: string;
+  aspectRatio?: string;
+  filmFormat?: string;
   featured?: boolean;
   published?: boolean;
+  isDirectorsCut?: boolean;
   description: string;
   directorNote?: string;
   credits?: projectCredit[];
   selections?: string[];
   scriptpdfurl?: string;
   storyboardpdfurl?: string;
+  commentaryAudioUrl?: string;
   substackurl?: string;
   youtubevideoid: string;
   source?: 'manual' | 'youtube-sync';
@@ -29,8 +33,11 @@ export const projects: project[] = [
     year: 2026,
     dateAdded: "2026-04-12",
     duration: "11 min",
+    aspectRatio: "2.39:1",
+    filmFormat: "Digital 4K",
     featured: true,
     published: true,
+    isDirectorsCut: true,
     description: "A man reminisces about his past; he went through a horrific accident.",
     directorNote:
       "Structured around fragmented memory and quiet ambient resonance, letting stillness carry the emotional aftermath rather than exposition.",
@@ -52,6 +59,8 @@ export const projects: project[] = [
     year: 2026,
     dateAdded: "2026-03-08",
     duration: "08 min",
+    aspectRatio: "16:9",
+    filmFormat: "Digital HD",
     featured: false,
     published: true,
     description: "a short film made for our expository lab final project.",
@@ -75,6 +84,8 @@ export const projects: project[] = [
     year: 2026,
     dateAdded: "2026-01-24",
     duration: "06 min",
+    aspectRatio: "16:9",
+    filmFormat: "Digital 4K · Color",
     featured: false,
     published: true,
     description: "a depressed man, in his 20s. DREAMS BIG",
@@ -98,6 +109,8 @@ export const projects: project[] = [
     year: 2025,
     dateAdded: "2025-11-15",
     duration: "14 min",
+    aspectRatio: "16:9",
+    filmFormat: "Digital HD · Narrative Short",
     featured: false,
     published: true,
     description: "two friends pick up their blinded friend who just had an optical surgery, and an event unfolds on the way back home.",

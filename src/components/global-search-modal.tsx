@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useLocation, useNavigate } from 'react-router-dom';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
-import { ArrowDownRight, ArrowUpRight, Film, Search, X } from 'lucide-react';
+import { ArrowDownRight, ArrowUpRight, Film, Search, X, Clock, Scissors } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
 import { projects as baselineProjects, project } from '../data/projects';
 import { getProjectSlug } from '../utils/seo';
@@ -12,6 +12,11 @@ interface GlobalSearchModalProps {
   onClose: () => void;
 }
 
+type SearchEditionFilter = 'all' | 'directors-cut' | 'script' | 'storyboard' | 'selections';
+
+const RECENT_SEARCHES_KEY = 'portfolio:recent-searches';
+const MAX_RECENT_SEARCHES = 5;
+
 interface YouTubeFeedResponse {
   ok?: boolean;
   videos?: Array<{
@@ -21,6 +26,40 @@ interface YouTubeFeedResponse {
     dateAdded: string;
     description: string;
   }>;
+}
+
+function readRecentSearches(): string[] {
+  if (typeof window === 'undefined') return [];
+  try {
+    const raw = window.localStorage.getItem(RECENT_SEARCHES_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      .slice(0, MAX_RECENT_SEARCHES);
+  } catch {
+    return [];
+  }
+}
+
+function saveRecentSearches(items: string[]) {
+  try {
+    window.localStorage.setItem(
+      RECENT_SEARCHES_KEY,
+      JSON.stringify(items.slice(0, MAX_RECENT_SEARCHES))
+    );
+  } catch {
+    // Ignore storage write errors
+  }
+}
+
+function matchesEditionFilter(item: project, filter: SearchEditionFilter): boolean {
+  if (filter === 'directors-cut') return Boolean(item.isDirectorsCut);
+  if (filter === 'script') return Boolean(item.scriptpdfurl?.trim());
+  if (filter === 'storyboard') return Boolean(item.storyboardpdfurl?.trim());
+  if (filter === 'selections') return Boolean(item.selections && item.selections.length > 0);
+  return true;
 }
 
 function getSearchMatchContext(item: project, term: string): string | null {
@@ -57,10 +96,34 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
   const resultRefs = useRef<Array<HTMLDivElement | null>>([]);
 
   const [queryText, setQueryText] = useState('');
+  const [editionFilter, setEditionFilter] = useState<SearchEditionFilter>('all');
+  const [recentSearches, setRecentSearches] = useState<string[]>(() => readRecentSearches());
   const [highlightedIndex, setHighlightedIndex] = useState(0);
   const [dbProjects, setDbProjects] = useState<project[] | null>(null);
   const [youtubeVideos, setYoutubeVideos] = useState<project[]>([]);
   const [hasLoadedSources, setHasLoadedSources] = useState(false);
+
+  const recordRecentSearch = (rawTerm: string) => {
+    const cleaned = rawTerm.trim();
+    if (!cleaned) return;
+    setRecentSearches((prev) => {
+      const next = [
+        cleaned,
+        ...prev.filter((item) => item.toLowerCase() !== cleaned.toLowerCase()),
+      ].slice(0, MAX_RECENT_SEARCHES);
+      saveRecentSearches(next);
+      return next;
+    });
+  };
+
+  const clearRecentSearches = () => {
+    setRecentSearches([]);
+    try {
+      window.localStorage.removeItem(RECENT_SEARCHES_KEY);
+    } catch {
+      // Ignore storage errors
+    }
+  };
 
   useEffect(() => {
     if (!isOpen || hasLoadedSources) return;
@@ -119,6 +182,7 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
   useEffect(() => {
     if (!isOpen) return;
     setHighlightedIndex(0);
+    setRecentSearches(readRecentSearches());
     const frame = window.requestAnimationFrame(() => {
       inputRef.current?.focus();
       inputRef.current?.select();
@@ -135,11 +199,23 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
     );
   }, [dbProjects, youtubeVideos]);
 
+  const filterCounts = useMemo(() => {
+    return {
+      all: allProjects.length,
+      'directors-cut': allProjects.filter((item) => matchesEditionFilter(item, 'directors-cut')).length,
+      script: allProjects.filter((item) => matchesEditionFilter(item, 'script')).length,
+      storyboard: allProjects.filter((item) => matchesEditionFilter(item, 'storyboard')).length,
+      selections: allProjects.filter((item) => matchesEditionFilter(item, 'selections')).length,
+    };
+  }, [allProjects]);
+
   const results = useMemo(() => {
     const term = queryText.trim().toLowerCase();
-    if (!term) return allProjects;
 
     return allProjects.filter((item) => {
+      if (!matchesEditionFilter(item, editionFilter)) return false;
+      if (!term) return true;
+
       const creditText = (item.credits || [])
         .map((c) => `${c.role} ${c.name}`)
         .join(' ')
@@ -149,6 +225,9 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
         item.title,
         String(item.year),
         item.duration || '',
+        item.filmFormat || '',
+        item.aspectRatio || '',
+        item.isDirectorsCut ? "director's cut directors cut" : '',
         item.description,
         item.directorNote || '',
         creditText,
@@ -159,11 +238,11 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
 
       return haystack.includes(term);
     });
-  }, [allProjects, queryText]);
+  }, [allProjects, queryText, editionFilter]);
 
   useEffect(() => {
     setHighlightedIndex(0);
-  }, [queryText]);
+  }, [queryText, editionFilter]);
 
   useEffect(() => {
     if (highlightedIndex >= results.length && results.length > 0) {
@@ -180,12 +259,14 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
   }, [highlightedIndex, isOpen]);
 
   const openFilmDetail = (item: project) => {
+    if (queryText.trim()) recordRecentSearch(queryText);
     const slug = getProjectSlug(item);
     onClose();
     navigate(`/films/${slug}`);
   };
 
   const locateInArchive = (item: project) => {
+    if (queryText.trim()) recordRecentSearch(queryText);
     const anchor = getProjectAnchorId(item.title);
     onClose();
     if (location.pathname === '/') {
@@ -233,9 +314,19 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
 
     window.addEventListener('keydown', handleKeyDown, true);
     return () => window.removeEventListener('keydown', handleKeyDown, true);
-  }, [isOpen, onClose, results, highlightedIndex]);
+  }, [isOpen, onClose, results, highlightedIndex, queryText]);
 
   if (!isOpen) return null;
+
+  const editionOptions: Array<{ id: SearchEditionFilter; label: string; count: number }> = [
+    { id: 'all', label: 'All', count: filterCounts.all },
+    { id: 'directors-cut', label: "Director's Cut", count: filterCounts['directors-cut'] },
+    { id: 'script', label: 'Script', count: filterCounts.script },
+    { id: 'storyboard', label: 'Storyboard', count: filterCounts.storyboard },
+    { id: 'selections', label: 'Selections', count: filterCounts.selections },
+  ];
+
+  const hasActiveFilters = queryText.trim().length > 0 || editionFilter !== 'all';
 
   return (
     <div
@@ -247,7 +338,7 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
       }}
       className="fixed inset-0 z-50 flex items-start justify-center bg-[#0c0c0e]/90 backdrop-blur-sm px-4 pt-12 md:pt-20 pb-8"
     >
-      <div className="w-full max-w-3xl bg-[#151518] border border-ink-faint shadow-2xl flex flex-col max-h-[80vh] overflow-hidden">
+      <div className="w-full max-w-3xl bg-[#151518] border border-ink-faint shadow-2xl flex flex-col max-h-[82vh] overflow-hidden">
         {/* Search Input Header */}
         <div className="flex items-center gap-3 px-4 py-3.5 border-b border-ink-faint bg-[#151518]">
           <Search size={16} className="text-accent shrink-0" aria-hidden="true" />
@@ -256,7 +347,7 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
             type="text"
             value={queryText}
             onChange={(e) => setQueryText(e.target.value)}
-            placeholder="Search films, cast, crew, release year, or notes..."
+            placeholder="Search films, cast, crew, release year, format, or notes..."
             aria-label="Search films, cast, crew, or year"
             className="flex-1 bg-transparent text-sm md:text-base text-ink placeholder:text-ink-dim/60 focus:outline-none font-sans"
           />
@@ -283,34 +374,98 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
           </button>
         </div>
 
-        {/* Results Count Bar */}
-        <div className="px-4 py-2 border-b border-ink-faint/70 bg-[#121215] flex items-center justify-between gap-4 font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim">
-          <span>Archive Index</span>
-          <span className="tabular-nums">
+        {/* Edition & Material Filters */}
+        <div className="px-4 py-2.5 border-b border-ink-faint/80 bg-[#121215] flex flex-wrap items-center justify-between gap-3">
+          <div
+            role="group"
+            aria-label="Filter archive results by edition or asset"
+            className="flex flex-wrap items-center gap-1.5"
+          >
+            {editionOptions.map((opt) => {
+              const isSelected = editionFilter === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => setEditionFilter(opt.id)}
+                  className={`inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 font-mono text-[0.6rem] uppercase tracking-[0.1em] border transition-colors cursor-pointer whitespace-nowrap tabular-nums ${
+                    isSelected
+                      ? opt.id === 'directors-cut'
+                        ? 'bg-accent text-ink border-accent'
+                        : 'bg-ink text-bg border-ink'
+                      : 'border-ink-faint text-ink-dim hover:text-ink hover:border-ink/40'
+                  }`}
+                >
+                  {opt.id === 'directors-cut' && <Scissors size={10} aria-hidden="true" />}
+                  <span>{opt.label}</span>
+                  <span className={isSelected ? 'opacity-75' : 'text-ink-dim/70'}>{opt.count}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <span className="font-mono text-[0.62rem] uppercase tracking-[0.14em] text-ink-dim tabular-nums whitespace-nowrap">
             {results.length} {results.length === 1 ? 'Work' : 'Works'}
           </span>
         </div>
+
+        {/* Recent Searches Bar (shown when input is empty and history exists) */}
+        {!queryText.trim() && recentSearches.length > 0 && (
+          <div className="px-4 py-2 border-b border-ink-faint/70 bg-[#101013] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
+              <span className="inline-flex items-center gap-1.5 font-mono text-[0.6rem] uppercase tracking-[0.12em] text-ink-dim shrink-0">
+                <Clock size={11} aria-hidden="true" />
+                <span>Recent</span>
+              </span>
+              {recentSearches.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  onClick={() => {
+                    setQueryText(term);
+                    inputRef.current?.focus();
+                  }}
+                  className="font-mono text-[0.62rem] text-ink/85 hover:text-accent border-b border-ink-faint hover:border-accent px-1 py-0.5 transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  {term}
+                </button>
+              ))}
+            </div>
+            <button
+              type="button"
+              onClick={clearRecentSearches}
+              className="font-mono text-[0.58rem] uppercase tracking-[0.12em] text-ink-dim hover:text-ink cursor-pointer whitespace-nowrap"
+            >
+              Clear History
+            </button>
+          </div>
+        )}
 
         {/* Results List */}
         <div className="flex-1 overflow-y-auto divide-y divide-ink-faint/70">
           {results.length === 0 ? (
             <div className="p-8 md:p-10 text-left space-y-3">
               <p className="font-mono text-xs uppercase tracking-[0.12em] text-ink">
-                No matching works found for &ldquo;{queryText.trim()}&rdquo;
+                No matching works found
+                {queryText.trim() ? ` for \u201C${queryText.trim()}\u201D` : ''}
+                {editionFilter !== 'all' ? ' with the active filter' : ''}
               </p>
               <p className="text-sm text-ink-dim">
-                Try searching by title, release year (e.g. 2026), role, or collaborator name.
+                Try clearing filters or searching by title, release year (e.g. 2026), role, or collaborator name.
               </p>
-              <button
-                type="button"
-                onClick={() => {
-                  setQueryText('');
-                  inputRef.current?.focus();
-                }}
-                className="min-h-[38px] px-4 py-1.5 font-mono text-xs uppercase tracking-[0.1em] border border-ink-faint text-ink hover:border-ink transition-colors cursor-pointer"
-              >
-                Show All Works
-              </button>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setQueryText('');
+                    setEditionFilter('all');
+                    inputRef.current?.focus();
+                  }}
+                  className="min-h-[38px] px-4 py-1.5 font-mono text-xs uppercase tracking-[0.1em] border border-ink-faint text-ink hover:border-ink transition-colors cursor-pointer"
+                >
+                  Reset Search &amp; Filters
+                </button>
+              )}
             </div>
           ) : (
             results.map((item, idx) => {
@@ -343,16 +498,46 @@ export default function GlobalSearchModal({ isOpen, onClose }: GlobalSearchModal
                       <span>{item.year}</span>
                       <span aria-hidden="true">·</span>
                       <span>{watchTime}</span>
+                      {item.isDirectorsCut && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="inline-flex items-center gap-1 text-accent">
+                            <Scissors size={10} aria-hidden="true" />
+                            <span>Director&apos;s Cut</span>
+                          </span>
+                        </>
+                      )}
+                      {item.scriptpdfurl && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-ink/75">Script</span>
+                        </>
+                      )}
+                      {item.storyboardpdfurl && (
+                        <>
+                          <span aria-hidden="true">·</span>
+                          <span className="text-ink/75">Storyboard</span>
+                        </>
+                      )}
                     </div>
 
-                    <div className="flex items-center gap-2">
+                    <div className="flex items-start gap-2 min-w-0">
                       <Film
                         size={14}
-                        className={isHighlighted ? 'text-accent shrink-0' : 'text-ink-dim shrink-0'}
+                        className={`mt-1 shrink-0 ${isHighlighted ? 'text-accent' : 'text-ink-dim'}`}
                         aria-hidden="true"
                       />
-                      <span className="font-display text-base md:text-lg uppercase tracking-tight text-ink truncate">
-                        {shortTitle}
+                      <span className="font-display text-base md:text-lg uppercase tracking-tight text-ink break-words [overflow-wrap:anywhere]">
+                        {shortTitle.split('_').map((seg, segIdx, segArr) => (
+                          <span key={segIdx}>
+                            {seg}
+                            {segIdx < segArr.length - 1 ? (
+                              <>
+                                _<wbr />
+                              </>
+                            ) : null}
+                          </span>
+                        ))}
                       </span>
                     </div>
 

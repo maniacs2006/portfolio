@@ -44,11 +44,18 @@ import {
   ArrowUp,
   ArrowDown,
   HardDrive,
+  ClipboardList,
+  Camera,
+  Award,
 } from 'lucide-react';
 import StudioAnalyticsCard from './components/studio-analytics-card';
 import GoogleSignInButton from './components/google-signin-button';
 import StudioDriveVault from './components/studio-drive-vault';
+import StudioFormsHub from './components/studio-forms-hub';
+import StudioBtsManager from './components/studio-bts-manager';
+import StudioFestivalsManager from './components/studio-festivals-manager';
 import DriveFilePickerModal from './components/drive-file-picker-modal';
+import { BreakableTitle } from './components/breakable-title';
 import {
   clearCachedDriveAccessToken,
   connectGoogleDriveWithPopup,
@@ -60,6 +67,7 @@ interface ContactRecord {
   id: string;
   name: string;
   email: string;
+  category?: string;
   message: string;
   isRead: boolean;
   createdAt?: Timestamp | null;
@@ -79,16 +87,20 @@ interface FilmDraft {
   year: number;
   dateAdded: string;
   duration: string;
+  aspectRatio: string;
+  filmFormat: string;
   youtubeInput: string;
   description: string;
   directorNote: string;
   scriptpdfurl: string;
   storyboardpdfurl: string;
+  commentaryAudioUrl: string;
   substackurl: string;
   selectionsText: string;
   credits: projectCredit[];
   featured: boolean;
   published: boolean;
+  isDirectorsCut: boolean;
   source: 'manual' | 'youtube-sync';
   createdAt?: Timestamp;
 }
@@ -138,7 +150,7 @@ function formatTimestamp(ts?: Timestamp | null): string {
   });
 }
 
-type StudioTab = 'films' | 'drive' | 'messages' | 'subscribers';
+type StudioTab = 'films' | 'festivals' | 'bts' | 'drive' | 'forms' | 'messages' | 'subscribers';
 type MessageFilter = 'all' | 'unread';
 
 export default function Studio() {
@@ -336,8 +348,11 @@ export default function Studio() {
             year: clampYear(item.year),
             dateAdded: normalizeDateAdded(item.dateAdded),
             duration: (item.duration || '10 min').slice(0, 40),
+            aspectRatio: (item.aspectRatio || '16:9').slice(0, 40),
+            filmFormat: (item.filmFormat || 'Digital').slice(0, 80),
             featured: Boolean(item.featured),
             published: true,
+            isDirectorsCut: Boolean(item.isDirectorsCut),
             description: item.description.slice(0, 2000),
             directorNote: (item.directorNote || '').slice(0, 2000),
             credits: (item.credits || []).slice(0, 10).map((c) => ({
@@ -347,6 +362,7 @@ export default function Studio() {
             selections: (item.selections || []).slice(0, 10).map((s) => s.slice(0, 120)),
             scriptpdfurl: (item.scriptpdfurl || '').slice(0, 500),
             storyboardpdfurl: (item.storyboardpdfurl || '').slice(0, 500),
+            commentaryAudioUrl: (item.commentaryAudioUrl || '').slice(0, 500),
             substackurl: (item.substackurl || '').slice(0, 500),
             youtubevideoid: item.youtubevideoid,
             source: 'manual',
@@ -425,14 +441,18 @@ export default function Studio() {
             year: clampYear(video.year),
             dateAdded: normalizeDateAdded(video.dateAdded),
             duration: 'Short Film',
+            aspectRatio: '16:9',
+            filmFormat: 'Digital',
             featured: false,
             published: true,
+            isDirectorsCut: false,
             description: (video.description || 'Published on YouTube.').slice(0, 2000),
             directorNote: '',
             credits: [{ role: 'Director', name: 'Hussain Ahmad' }],
             selections: [],
             scriptpdfurl: '',
             storyboardpdfurl: '',
+            commentaryAudioUrl: '',
             substackurl: 'https://substack.com/@hussainwithacybershot',
             youtubevideoid: video.videoId,
             source: 'youtube-sync',
@@ -467,16 +487,20 @@ export default function Studio() {
       year: new Date().getFullYear(),
       dateAdded: new Date().toISOString().slice(0, 10),
       duration: '08 min',
+      aspectRatio: '16:9',
+      filmFormat: 'Digital 4K',
       youtubeInput: '',
       description: '',
       directorNote: '',
       scriptpdfurl: '',
       storyboardpdfurl: '',
+      commentaryAudioUrl: '',
       substackurl: 'https://substack.com/@hussainwithacybershot',
       selectionsText: '',
       credits: [{ role: 'Writer & Director', name: 'Hussain Ahmad' }],
       featured: false,
       published: true,
+      isDirectorsCut: false,
       source: 'manual',
     });
   };
@@ -490,11 +514,14 @@ export default function Studio() {
       year: film.year,
       dateAdded: normalizeDateAdded(film.dateAdded),
       duration: film.duration || '',
+      aspectRatio: film.aspectRatio || '',
+      filmFormat: film.filmFormat || '',
       youtubeInput: film.youtubevideoid,
       description: film.description,
       directorNote: film.directorNote || '',
       scriptpdfurl: film.scriptpdfurl || '',
       storyboardpdfurl: film.storyboardpdfurl || '',
+      commentaryAudioUrl: film.commentaryAudioUrl || '',
       substackurl: film.substackurl || '',
       selectionsText: (film.selections || []).join(', '),
       credits:
@@ -503,6 +530,7 @@ export default function Studio() {
           : [{ role: 'Writer & Director', name: 'Hussain Ahmad' }],
       featured: Boolean(film.featured),
       published: film.published !== false,
+      isDirectorsCut: Boolean(film.isDirectorsCut),
       source: film.source || 'manual',
       createdAt: film.createdAt,
     });
@@ -533,6 +561,8 @@ export default function Studio() {
     }
 
     const cleanDuration = (editingFilm.duration.trim() || 'Short Film').slice(0, 40);
+    const cleanAspectRatio = editingFilm.aspectRatio.trim().slice(0, 40);
+    const cleanFilmFormat = editingFilm.filmFormat.trim().slice(0, 80);
 
     const youtubeVideoId = extractYouTubeId(editingFilm.youtubeInput);
     if (!/^[a-zA-Z0-9_-]{6,20}$/.test(youtubeVideoId)) {
@@ -554,9 +584,15 @@ export default function Studio() {
 
     const scriptUrl = editingFilm.scriptpdfurl.trim();
     const storyboardUrl = editingFilm.storyboardpdfurl.trim();
+    const commentaryUrl = editingFilm.commentaryAudioUrl.trim();
     const substackUrl = editingFilm.substackurl.trim();
 
-    if (scriptUrl.length > 500 || storyboardUrl.length > 500 || substackUrl.length > 500) {
+    if (
+      scriptUrl.length > 500 ||
+      storyboardUrl.length > 500 ||
+      commentaryUrl.length > 500 ||
+      substackUrl.length > 500
+    ) {
       setModalError('Each link URL must be 500 characters or fewer.');
       return;
     }
@@ -590,14 +626,18 @@ export default function Studio() {
       year: parsedYear,
       dateAdded: cleanDate,
       duration: cleanDuration,
+      aspectRatio: cleanAspectRatio,
+      filmFormat: cleanFilmFormat,
       featured: editingFilm.featured,
       published: editingFilm.published,
+      isDirectorsCut: editingFilm.isDirectorsCut,
       description: trimmedDescription,
       directorNote: trimmedDirectorNote,
       credits: cleanedCredits,
       selections: cleanedSelections,
       scriptpdfurl: scriptUrl,
       storyboardpdfurl: storyboardUrl,
+      commentaryAudioUrl: commentaryUrl,
       substackurl: substackUrl,
       youtubevideoid: youtubeVideoId,
       source: editingFilm.source,
@@ -786,8 +826,9 @@ export default function Studio() {
           <div className="space-y-8">
             <StudioAnalyticsCard
               channelHandle={channelHandle}
-              filmTitles={films.map((f) => f.title)}
-              filmCount={films.length}
+              films={films}
+              messagesCount={messages.length}
+              unreadMessagesCount={unreadCount}
               dispatchSubscribersCount={uniqueSubscribers.length}
             />
 
@@ -811,6 +852,34 @@ export default function Studio() {
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={activeTab === 'festivals'}
+                  onClick={() => setActiveTab('festivals')}
+                  className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'festivals'
+                      ? 'bg-ink text-bg border-ink'
+                      : 'border-ink-faint text-ink-dim hover:text-ink'
+                  }`}
+                >
+                  <Award size={14} aria-hidden="true" />
+                  <span>Festivals</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'bts'}
+                  onClick={() => setActiveTab('bts')}
+                  className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'bts'
+                      ? 'bg-ink text-bg border-ink'
+                      : 'border-ink-faint text-ink-dim hover:text-ink'
+                  }`}
+                >
+                  <Camera size={14} aria-hidden="true" />
+                  <span>BTS Stills</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={activeTab === 'drive'}
                   onClick={() => setActiveTab('drive')}
                   className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors cursor-pointer whitespace-nowrap ${
@@ -821,6 +890,20 @@ export default function Studio() {
                 >
                   <HardDrive size={14} aria-hidden="true" />
                   <span>Google Drive</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'forms'}
+                  onClick={() => setActiveTab('forms')}
+                  className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'forms'
+                      ? 'bg-ink text-bg border-ink'
+                      : 'border-ink-faint text-ink-dim hover:text-ink'
+                  }`}
+                >
+                  <ClipboardList size={14} aria-hidden="true" />
+                  <span>Google Forms</span>
                 </button>
                 <button
                   type="button"
@@ -956,12 +1039,30 @@ export default function Studio() {
                                 <span className="text-accent">{film.year}</span>
                                 <span>·</span>
                                 <span>{film.duration || 'Short Film'}</span>
+                                {film.aspectRatio && (
+                                  <>
+                                    <span>·</span>
+                                    <span>{film.aspectRatio}</span>
+                                  </>
+                                )}
+                                {film.filmFormat && (
+                                  <>
+                                    <span>·</span>
+                                    <span>{film.filmFormat}</span>
+                                  </>
+                                )}
                                 <span>·</span>
                                 <span>{film.published !== false ? 'Published' : 'Hidden'}</span>
                                 {film.featured && (
                                   <>
                                     <span>·</span>
                                     <span className="text-ink">Featured</span>
+                                  </>
+                                )}
+                                {film.isDirectorsCut && (
+                                  <>
+                                    <span>·</span>
+                                    <span className="text-accent">Director&apos;s Cut</span>
                                   </>
                                 )}
                                 <span>·</span>
@@ -972,10 +1073,10 @@ export default function Studio() {
                                 <span>·</span>
                                 <span>{film.credits?.length || 0} credits</span>
                               </div>
-                              <h3 className="font-display text-lg uppercase text-ink truncate">
-                                {film.title}
+                              <h3 className="font-display text-lg uppercase text-ink break-words [overflow-wrap:anywhere]">
+                                <BreakableTitle text={film.title} />
                               </h3>
-                              <p className="text-xs text-ink-dim truncate max-w-2xl mt-1">
+                              <p className="text-xs text-ink-dim line-clamp-2 max-w-2xl mt-1">
                                 {film.description}
                               </p>
                               <div className="flex flex-wrap items-center gap-4 mt-2 font-mono text-[0.65rem] text-ink-dim">
@@ -1048,6 +1149,37 @@ export default function Studio() {
               </div>
             )}
 
+            {/* Tab: Festival Screenings & Award Pins */}
+            {activeTab === 'festivals' && (
+              <StudioFestivalsManager
+                filmTitles={Array.from(
+                  new Set([
+                    ...films.map((f) => f.title.split('|')[0].trim()),
+                    ...baselineProjects.map((p) => p.title.split('|')[0].trim()),
+                  ])
+                )}
+              />
+            )}
+
+            {/* Tab: Behind-the-Scenes Stills Gallery */}
+            {activeTab === 'bts' && (
+              <StudioBtsManager
+                filmTitles={Array.from(
+                  new Set([
+                    ...films.map((f) => f.title.split('|')[0].trim()),
+                    ...baselineProjects.map((p) => p.title.split('|')[0].trim()),
+                  ])
+                )}
+                driveConnected={driveConnected}
+                connectingDrive={connectingDrive}
+                onConnectDrive={handleConnectDrive}
+                onDriveSessionExpired={() => {
+                  setDriveConnected(false);
+                  setDriveAuthError('Your Google Drive session expired. Please sign in again.');
+                }}
+              />
+            )}
+
             {/* Tab 2: Google Drive Production Vault */}
             {activeTab === 'drive' && (
               <StudioDriveVault
@@ -1061,6 +1193,20 @@ export default function Studio() {
                   setDriveAuthError('Your Google Drive session expired. Please sign in again.');
                 }}
                 onAttachFileToFilm={handleAttachDriveFileToFilm}
+              />
+            )}
+
+            {/* Tab 3: Google Forms Hub */}
+            {activeTab === 'forms' && (
+              <StudioFormsHub
+                driveConnected={driveConnected}
+                connectingDrive={connectingDrive}
+                driveAuthError={driveAuthError}
+                onConnectWorkspace={handleConnectDrive}
+                onSessionExpired={() => {
+                  setDriveConnected(false);
+                  setDriveAuthError('Your Google session expired. Please sign in again.');
+                }}
               />
             )}
 
@@ -1134,6 +1280,14 @@ export default function Studio() {
                               <span className="text-ink-dim tabular-nums">
                                 {formatTimestamp(msg.createdAt)}
                               </span>
+                              {msg.category && (
+                                <>
+                                  <span className="text-ink-dim">·</span>
+                                  <span className="text-ink/85 uppercase tracking-[0.12em]">
+                                    {msg.category}
+                                  </span>
+                                </>
+                              )}
                               {!msg.isRead && (
                                 <>
                                   <span className="text-ink-dim">·</span>
@@ -1146,7 +1300,11 @@ export default function Studio() {
                           </div>
                           <div className="flex items-center gap-2 shrink-0">
                             <a
-                              href={`mailto:${msg.email}?subject=${encodeURIComponent('Re: Portfolio Inquiry')}`}
+                              href={`mailto:${msg.email}?subject=${encodeURIComponent(
+                                msg.category
+                                  ? `Re: ${msg.category} — Portfolio Inquiry`
+                                  : 'Re: Portfolio Inquiry'
+                              )}`}
                               className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] border border-ink-faint text-ink hover:border-ink transition-colors whitespace-nowrap"
                             >
                               <Mail size={12} />
@@ -1349,6 +1507,39 @@ export default function Studio() {
                 </div>
               </div>
 
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div>
+                  <label className="font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim block mb-1.5">
+                    Aspect Ratio (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={40}
+                    value={editingFilm.aspectRatio}
+                    onChange={(e) =>
+                      setEditingFilm({ ...editingFilm, aspectRatio: e.target.value })
+                    }
+                    placeholder="2.39:1 or 16:9"
+                    className="w-full bg-[#0c0c0e] border border-ink-faint px-3.5 py-2.5 font-mono text-xs text-ink focus:outline-none focus:border-ink"
+                  />
+                </div>
+                <div>
+                  <label className="font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim block mb-1.5">
+                    Film Format (Optional)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={80}
+                    value={editingFilm.filmFormat}
+                    onChange={(e) =>
+                      setEditingFilm({ ...editingFilm, filmFormat: e.target.value })
+                    }
+                    placeholder="Digital 4K · Narrative Short"
+                    className="w-full bg-[#0c0c0e] border border-ink-faint px-3.5 py-2.5 font-mono text-xs text-ink focus:outline-none focus:border-ink"
+                  />
+                </div>
+              </div>
+
               <div className="pt-2 border-t border-ink-faint space-y-4">
                 <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-accent block">
                   Film Links
@@ -1419,6 +1610,22 @@ export default function Studio() {
                       className="w-full bg-[#0c0c0e] border border-ink-faint px-3.5 py-2.5 font-mono text-xs text-ink focus:outline-none focus:border-ink"
                     />
                   </div>
+                </div>
+
+                <div>
+                  <label className="font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim block mb-1.5">
+                    Audio Commentary URL (Optional · Director&apos;s Cut)
+                  </label>
+                  <input
+                    type="text"
+                    maxLength={500}
+                    value={editingFilm.commentaryAudioUrl}
+                    onChange={(e) =>
+                      setEditingFilm({ ...editingFilm, commentaryAudioUrl: e.target.value })
+                    }
+                    placeholder="Direct MP3/M4A/WAV or Google Drive audio link"
+                    className="w-full bg-[#0c0c0e] border border-ink-faint px-3.5 py-2.5 font-mono text-xs text-ink focus:outline-none focus:border-ink"
+                  />
                 </div>
 
                 <div>
@@ -1646,6 +1853,16 @@ export default function Studio() {
                     }
                   />
                   <span>Spotlight in Hero</span>
+                </label>
+                <label className="inline-flex items-center gap-2 font-mono text-xs text-accent cursor-pointer">
+                  <input
+                    type="checkbox"
+                    checked={editingFilm.isDirectorsCut}
+                    onChange={(e) =>
+                      setEditingFilm({ ...editingFilm, isDirectorsCut: e.target.checked })
+                    }
+                  />
+                  <span>Director&apos;s Cut Edition</span>
                 </label>
               </div>
 

@@ -15,6 +15,7 @@ export interface VercelResponse extends ServerResponse {
 interface ContactPayload {
   name: string;
   email: string;
+  category?: string;
   message: string;
 }
 
@@ -88,6 +89,8 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const parsed = req.body !== undefined ? parseBody(req.body) : await readStreamBody(req);
   const name = typeof parsed.name === 'string' ? parsed.name.trim() : '';
   const email = typeof parsed.email === 'string' ? parsed.email.trim() : '';
+  const category =
+    typeof parsed.category === 'string' ? parsed.category.trim().slice(0, 60) : '';
   const message = typeof parsed.message === 'string' ? parsed.message.trim() : '';
 
   if (!name || name.length < 2 || name.length > 120) {
@@ -112,6 +115,10 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const forwardedReferer =
     (typeof req.headers.referer === 'string' && req.headers.referer) || `${forwardedOrigin}/contact`;
 
+  const subjectLine = category
+    ? `Film Portfolio Inquiry [${category}] — ${name}`
+    : `Film Portfolio Inquiry — ${name}`;
+
   try {
     const forwardResponse = await fetch(
       `https://formsubmit.co/ajax/${encodeURIComponent(recipientEmail)}`,
@@ -126,8 +133,9 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
         body: JSON.stringify({
           name,
           email,
+          category: category || 'General',
           message,
-          _subject: `Film Portfolio Inquiry — ${name}`,
+          _subject: subjectLine,
           _replyto: email,
           _template: 'table',
         }),

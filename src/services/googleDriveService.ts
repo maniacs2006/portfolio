@@ -27,7 +27,7 @@ export interface DriveActivityEntry {
   targetName: string;
 }
 
-export type DriveFileCategory = 'all' | 'scripts' | 'pdfs' | 'folders' | 'media';
+export type DriveFileCategory = 'all' | 'scripts' | 'pdfs' | 'folders' | 'media' | 'images';
 
 const DRIVE_API_BASE = 'https://www.googleapis.com/drive/v3';
 const DRIVE_UPLOAD_BASE = 'https://www.googleapis.com/upload/drive/v3';
@@ -166,6 +166,10 @@ export async function listDriveFiles(options: {
   } else if (category === 'media') {
     clauses.push(
       "(mimeType contains 'video/' or mimeType contains 'image/')"
+    );
+  } else if (category === 'images') {
+    clauses.push(
+      "(mimeType contains 'image/' or mimeType = 'application/vnd.google-apps.folder')"
     );
   }
 
@@ -367,6 +371,10 @@ export function buildDrivePreviewUrl(file: DriveFile): string {
     return `https://docs.google.com/document/d/${file.id}/edit?usp=sharing`;
   }
   return `https://drive.google.com/file/d/${file.id}/view?usp=sharing`;
+}
+
+export function buildDriveImageUrl(file: DriveFile): string {
+  return `https://drive.google.com/thumbnail?id=${file.id}&sz=w1920`;
 }
 
 export function formatDriveMimeLabel(mimeType: string): string {

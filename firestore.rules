@@ -65,15 +65,19 @@ service cloud.firestore {
           'duration',
           'featured',
           'published',
+          'isDirectorsCut',
           'description',
           'directorNote',
           'credits',
           'selections',
           'scriptpdfurl',
           'storyboardpdfurl',
+          'commentaryAudioUrl',
           'substackurl',
           'youtubevideoid',
           'source',
+          'aspectRatio',
+          'filmFormat',
           'createdAt',
           'updatedAt'
         ]) &&
@@ -88,8 +92,11 @@ service cloud.firestore {
         data.dateAdded.matches('^\\d{4}-\\d{2}-\\d{2}$') &&
         data.duration is string &&
         data.duration.size() <= 40 &&
+        (!('aspectRatio' in data) || (data.aspectRatio is string && data.aspectRatio.size() <= 40)) &&
+        (!('filmFormat' in data) || (data.filmFormat is string && data.filmFormat.size() <= 80)) &&
         data.featured is bool &&
         data.published is bool &&
+        (!('isDirectorsCut' in data) || data.isDirectorsCut is bool) &&
         data.description is string &&
         data.description.size() <= 2000 &&
         data.directorNote is string &&
@@ -118,6 +125,7 @@ service cloud.firestore {
         data.scriptpdfurl.size() <= 500 &&
         data.storyboardpdfurl is string &&
         data.storyboardpdfurl.size() <= 500 &&
+        (!('commentaryAudioUrl' in data) || (data.commentaryAudioUrl is string && data.commentaryAudioUrl.size() <= 500)) &&
         data.substackurl is string &&
         data.substackurl.size() <= 500 &&
         data.youtubevideoid is string &&
@@ -132,11 +140,12 @@ service cloud.firestore {
 
     function isValidContactMessage(data) {
       return data.keys().hasAll(['name', 'email', 'message', 'isRead', 'createdAt']) &&
-        data.keys().hasOnly(['name', 'email', 'message', 'isRead', 'createdAt']) &&
+        data.keys().hasOnly(['name', 'email', 'category', 'message', 'isRead', 'createdAt']) &&
         data.name is string &&
         data.name.size() >= 2 &&
         data.name.size() <= 120 &&
         isValidEmail(data.email) &&
+        (!('category' in data) || (data.category is string && data.category.size() >= 1 && data.category.size() <= 60)) &&
         data.message is string &&
         data.message.size() >= 10 &&
         data.message.size() <= 5000 &&
@@ -164,6 +173,99 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidFestivalScreening(data) {
+      return data.keys().hasAll([
+          'placeId',
+          'festivalName',
+          'locationLabel',
+          'filmTitle',
+          'category',
+          'awardNote',
+          'year',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'placeId',
+          'festivalName',
+          'locationLabel',
+          'filmTitle',
+          'category',
+          'awardNote',
+          'year',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.placeId is string &&
+        data.placeId.size() >= 1 &&
+        data.placeId.size() <= 200 &&
+        data.festivalName is string &&
+        data.festivalName.size() >= 1 &&
+        data.festivalName.size() <= 160 &&
+        data.locationLabel is string &&
+        data.locationLabel.size() >= 1 &&
+        data.locationLabel.size() <= 240 &&
+        data.filmTitle is string &&
+        data.filmTitle.size() >= 1 &&
+        data.filmTitle.size() <= 160 &&
+        data.category is string &&
+        (data.category == 'award' || data.category == 'selection' || data.category == 'screening') &&
+        data.awardNote is string &&
+        data.awardNote.size() <= 240 &&
+        data.year is int &&
+        data.year >= 1990 &&
+        data.year <= 2100 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidBtsPhoto(data) {
+      return data.keys().hasAll([
+          'src',
+          'title',
+          'caption',
+          'phase',
+          'year',
+          'filmRef',
+          'downloadName',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'src',
+          'title',
+          'caption',
+          'phase',
+          'year',
+          'filmRef',
+          'downloadName',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.src is string &&
+        data.src.size() >= 8 &&
+        data.src.size() <= 1000 &&
+        data.src.matches('^https?://.+') &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.caption is string &&
+        data.caption.size() <= 600 &&
+        data.phase is string &&
+        data.phase.size() >= 1 &&
+        data.phase.size() <= 80 &&
+        data.year is int &&
+        data.year >= 1990 &&
+        data.year <= 2100 &&
+        data.filmRef is string &&
+        data.filmRef.size() >= 1 &&
+        data.filmRef.size() <= 160 &&
+        data.downloadName is string &&
+        data.downloadName.size() <= 160 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
       allow list: if existing().published == true || isAdmin();
@@ -184,15 +286,19 @@ service cloud.firestore {
           'duration',
           'featured',
           'published',
+          'isDirectorsCut',
           'description',
           'directorNote',
           'credits',
           'selections',
           'scriptpdfurl',
           'storyboardpdfurl',
+          'commentaryAudioUrl',
           'substackurl',
           'youtubevideoid',
           'source',
+          'aspectRatio',
+          'filmFormat',
           'updatedAt'
         ]);
       allow delete: if isValidId(projectId) && isAdmin();
@@ -210,6 +316,7 @@ service cloud.firestore {
         isValidContactMessage(incoming()) &&
         incoming().name == existing().name &&
         incoming().email == existing().email &&
+        (!('category' in existing()) || ('category' in incoming() && incoming().category == existing().category)) &&
         incoming().message == existing().message &&
         incoming().createdAt == existing().createdAt &&
         incoming().diff(existing()).affectedKeys().hasOnly(['isRead']);
@@ -234,6 +341,58 @@ service cloud.firestore {
         isValidStudioSettings(incoming()) &&
         incoming().updatedAt == request.time;
       allow delete: if isValidId(settingId) && isAdmin();
+    }
+
+    match /festivalScreenings/{screeningId} {
+      allow get: if isValidId(screeningId);
+      allow list: if existing().category in ['award', 'selection', 'screening'];
+      allow create: if isValidId(screeningId) &&
+        isAdmin() &&
+        isValidFestivalScreening(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(screeningId) &&
+        isAdmin() &&
+        isValidFestivalScreening(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'placeId',
+          'festivalName',
+          'locationLabel',
+          'filmTitle',
+          'category',
+          'awardNote',
+          'year',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(screeningId) && isAdmin();
+    }
+
+    match /btsPhotos/{photoId} {
+      allow get: if isValidId(photoId);
+      allow list: if existing().year >= 1990;
+      allow create: if isValidId(photoId) &&
+        isAdmin() &&
+        isValidBtsPhoto(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(photoId) &&
+        isAdmin() &&
+        isValidBtsPhoto(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'src',
+          'title',
+          'caption',
+          'phase',
+          'year',
+          'filmRef',
+          'downloadName',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(photoId) && isAdmin();
     }
   }
 }

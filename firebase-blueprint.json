@@ -26,6 +26,16 @@
           "description": "Estimated watch time string (e.g. 11 min).",
           "maxLength": 40
         },
+        "aspectRatio": {
+          "type": "string",
+          "description": "Optional theatrical or delivery aspect ratio (e.g. 2.39:1, 16:9).",
+          "maxLength": 40
+        },
+        "filmFormat": {
+          "type": "string",
+          "description": "Optional capture or exhibition format (e.g. Digital 4K, 16mm Film).",
+          "maxLength": 80
+        },
         "featured": {
           "type": "boolean",
           "description": "Whether this work is spotlighted in the homepage hero."
@@ -33,6 +43,10 @@
         "published": {
           "type": "boolean",
           "description": "Whether this work is visible on the public portfolio."
+        },
+        "isDirectorsCut": {
+          "type": "boolean",
+          "description": "Whether this release is flagged as a Director's Cut edition."
         },
         "description": {
           "type": "string",
@@ -60,6 +74,11 @@
         "storyboardpdfurl": {
           "type": "string",
           "description": "Optional URL to the storyboard document.",
+          "maxLength": 500
+        },
+        "commentaryAudioUrl": {
+          "type": "string",
+          "description": "Optional URL to the Director's Cut audio commentary track.",
           "maxLength": 500
         },
         "substackurl": {
@@ -127,6 +146,11 @@
           "minLength": 5,
           "maxLength": 254
         },
+        "category": {
+          "type": "string",
+          "description": "Optional inquiry category selected by the visitor.",
+          "maxLength": 60
+        },
         "message": {
           "type": "string",
           "description": "Inquiry message body.",
@@ -192,6 +216,139 @@
         }
       },
       "required": ["youtubeChannelHandle", "youtubeChannelId", "updatedAt"]
+    },
+    "FestivalScreening": {
+      "title": "FestivalScreening",
+      "description": "Verified festival screening, selection, or award venue pinned on the About world map using a Google Maps Place ID.",
+      "type": "object",
+      "properties": {
+        "placeId": {
+          "type": "string",
+          "description": "Google Maps Place ID resolved dynamically at render time.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "festivalName": {
+          "type": "string",
+          "description": "Festival, showcase, or screening event name.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "locationLabel": {
+          "type": "string",
+          "description": "Human-readable city or venue address label.",
+          "minLength": 1,
+          "maxLength": 240
+        },
+        "filmTitle": {
+          "type": "string",
+          "description": "Associated short film title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "category": {
+          "type": "string",
+          "description": "Recognition category.",
+          "enum": ["award", "selection", "screening"]
+        },
+        "awardNote": {
+          "type": "string",
+          "description": "Optional award citation or screening note.",
+          "maxLength": 240
+        },
+        "year": {
+          "type": "number",
+          "description": "Year of the festival or screening."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "placeId",
+        "festivalName",
+        "locationLabel",
+        "filmTitle",
+        "category",
+        "awardNote",
+        "year",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "BtsPhoto": {
+      "title": "BtsPhoto",
+      "description": "Behind-the-scenes production still displayed in the About gallery and downloadable press kit.",
+      "type": "object",
+      "properties": {
+        "src": {
+          "type": "string",
+          "description": "Direct HTTPS image URL for the still.",
+          "minLength": 8,
+          "maxLength": 1000,
+          "pattern": "^https?://.+"
+        },
+        "title": {
+          "type": "string",
+          "description": "Short descriptive title of the still.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "caption": {
+          "type": "string",
+          "description": "Optional production context caption.",
+          "maxLength": 600
+        },
+        "phase": {
+          "type": "string",
+          "description": "Production phase label (e.g. Principal Photography).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "year": {
+          "type": "number",
+          "description": "Production year."
+        },
+        "filmRef": {
+          "type": "string",
+          "description": "Associated short film title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "downloadName": {
+          "type": "string",
+          "description": "Suggested filename when saving the still.",
+          "maxLength": 160
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "src",
+        "title",
+        "caption",
+        "phase",
+        "year",
+        "filmRef",
+        "downloadName",
+        "createdAt",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -210,6 +367,14 @@
     "/studioSettings/{settingId}": {
       "schema": { "$ref": "#/entities/StudioSettings" },
       "description": "Private YouTube sync settings accessible only by the verified filmmaker."
+    },
+    "/festivalScreenings/{screeningId}": {
+      "schema": { "$ref": "#/entities/FestivalScreening" },
+      "description": "Public festival screening and award pins readable by all visitors; manageable only by the verified filmmaker."
+    },
+    "/btsPhotos/{photoId}": {
+      "schema": { "$ref": "#/entities/BtsPhoto" },
+      "description": "Public behind-the-scenes gallery stills readable by all visitors; manageable only by the verified filmmaker."
     }
   }
 }

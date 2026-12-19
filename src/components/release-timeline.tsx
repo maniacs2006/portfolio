@@ -1,6 +1,7 @@
 import { useMemo, useState } from 'react';
 import { project } from '../data/projects';
 import { ArrowDownRight, Play, Clock } from 'lucide-react';
+import { BreakableTitle } from './breakable-title';
 
 interface ReleaseTimelineProps {
   projects: project[];
@@ -181,18 +182,18 @@ export default function ReleaseTimeline({
                       key={`${item.youtubevideoid}-${item.title}`}
                       className="py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 group"
                     >
-                      <div className="flex items-start gap-4 min-w-0">
-                        <span className="font-mono text-xs text-ink-dim tabular-nums w-16 shrink-0 pt-0.5">
+                      <div className="flex items-start gap-4 min-w-0 flex-1">
+                        <span className="font-mono text-xs text-ink-dim tabular-nums w-14 sm:w-16 shrink-0 pt-0.5">
                           {formatMonthDay(item.dateAdded)}
                         </span>
 
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <button
                             type="button"
                             onClick={() => onJumpToProject(item.title)}
-                            className="font-display text-base md:text-lg uppercase tracking-tight text-ink group-hover:text-accent transition-colors text-left cursor-pointer truncate max-w-full block"
+                            className="font-display text-base md:text-lg uppercase tracking-tight text-ink group-hover:text-accent transition-colors text-left cursor-pointer break-words [overflow-wrap:anywhere] max-w-full block"
                           >
-                            {shortTitle}
+                            <BreakableTitle text={shortTitle} />
                           </button>
 
                           <div className="flex flex-wrap items-center gap-2 mt-1 font-mono text-[0.65rem] text-ink-dim tabular-nums">

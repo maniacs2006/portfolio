@@ -3,12 +3,16 @@ import { projects as baselineProjects, project } from './data/projects';
 import Projectcard, { getProjectAnchorId } from './components/projectcard';
 import ProjectLightbox from './components/project-lightbox';
 import ReleaseTimeline from './components/release-timeline';
+import LaurelsMarquee from './components/laurels-marquee';
+import { BreakableTitle } from './components/breakable-title';
 import { useState, useMemo, useEffect, useCallback } from 'react';
-import { ArrowUpDown, RotateCcw, Play, ArrowDown } from 'lucide-react';
+import { ArrowUpDown, RotateCcw, Play, ArrowDown, Scissors, FileText, Film } from 'lucide-react';
 import { Link, useLocation } from 'react-router-dom';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './lib/firebase';
 import { hasOpenModal, isEditableTarget, isInteractiveElement } from './utils/keyboard';
+import { extractdriveid } from './utils/helpers';
+import { normalizeFormatBucket } from './utils/film-viewer';
 
 type SortOption =
   | 'year-desc'
@@ -33,6 +37,9 @@ interface YouTubeFeedResponse {
 export default function Page() {
   const location = useLocation();
   const [selectedYear, setSelectedYear] = useState<number | 'all'>('all');
+  const [selectedFormat, setSelectedFormat] = useState<string>('all');
+  const [onlyDirectorsCut, setOnlyDirectorsCut] = useState<boolean>(false);
+  const [onlyWithScript, setOnlyWithScript] = useState<boolean>(false);
   const [sortBy, setSortBy] = useState<SortOption>('year-desc');
   const [modalProject, setModalProject] = useState<project | null>(null);
   const [activeArchiveIndex, setActiveArchiveIndex] = useState<number | null>(null);
@@ -116,11 +123,37 @@ export default function Page() {
     }, 0);
   }, [allProjects]);
 
+  const availableFormats = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const proj of allProjects) {
+      const bucket = normalizeFormatBucket(proj);
+      if (bucket) {
+        counts.set(bucket, (counts.get(bucket) || 0) + 1);
+      }
+    }
+    return Array.from(counts.entries()).sort((a, b) => a[0].localeCompare(b[0]));
+  }, [allProjects]);
+
+  const directorsCutCount = useMemo(
+    () => allProjects.filter((proj) => Boolean(proj.isDirectorsCut)).length,
+    [allProjects]
+  );
+
+  const scriptCount = useMemo(
+    () =>
+      allProjects.filter((proj) => Boolean(proj.scriptpdfurl && extractdriveid(proj.scriptpdfurl)))
+        .length,
+    [allProjects]
+  );
+
   const filteredAndSortedProjects = useMemo(() => {
-    const filtered =
-      selectedYear === 'all'
-        ? [...allProjects]
-        : allProjects.filter((proj) => proj.year === selectedYear);
+    const filtered = allProjects.filter((proj) => {
+      if (selectedYear !== 'all' && proj.year !== selectedYear) return false;
+      if (onlyDirectorsCut && !proj.isDirectorsCut) return false;
+      if (onlyWithScript && !(proj.scriptpdfurl && extractdriveid(proj.scriptpdfurl))) return false;
+      if (selectedFormat !== 'all' && normalizeFormatBucket(proj) !== selectedFormat) return false;
+      return true;
+    });
 
     filtered.sort((a, b) => {
       switch (sortBy) {
@@ -142,12 +175,22 @@ export default function Page() {
     });
 
     return filtered;
-  }, [allProjects, selectedYear, sortBy]);
+  }, [allProjects, selectedYear, selectedFormat, onlyDirectorsCut, onlyWithScript, sortBy]);
 
-  const isFilteredOrCustomSorted = selectedYear !== 'all' || sortBy !== 'year-desc';
+  const hasAttributeFilters =
+    selectedFormat !== 'all' || onlyDirectorsCut || onlyWithScript;
+  const isFilteredOrCustomSorted =
+    selectedYear !== 'all' || hasAttributeFilters || sortBy !== 'year-desc';
+
+  const clearFiltersOnly = useCallback(() => {
+    setSelectedYear('all');
+    setSelectedFormat('all');
+    setOnlyDirectorsCut(false);
+    setOnlyWithScript(false);
+  }, []);
 
   const resetControls = () => {
-    setSelectedYear('all');
+    clearFiltersOnly();
     setSortBy('year-desc');
   };
 
@@ -162,7 +205,7 @@ export default function Page() {
 
   useEffect(() => {
     setActiveArchiveIndex(null);
-  }, [selectedYear, sortBy]);
+  }, [selectedYear, selectedFormat, onlyDirectorsCut, onlyWithScript, sortBy]);
 
   useEffect(() => {
     const targetAnchor = pendingLocateAnchor || location.hash.replace(/^#/, '');
@@ -181,11 +224,20 @@ export default function Page() {
     const existsInAll = allProjects.some(
       (proj) => getProjectAnchorId(proj.title) === targetAnchor
     );
-    if (existsInAll && selectedYear !== 'all') {
+    if (existsInAll && (selectedYear !== 'all' || hasAttributeFilters)) {
       setPendingLocateAnchor(targetAnchor);
-      setSelectedYear('all');
+      clearFiltersOnly();
     }
-  }, [pendingLocateAnchor, location.hash, filteredAndSortedProjects, allProjects, selectedYear, scrollToElement]);
+  }, [
+    pendingLocateAnchor,
+    location.hash,
+    filteredAndSortedProjects,
+    allProjects,
+    selectedYear,
+    hasAttributeFilters,
+    clearFiltersOnly,
+    scrollToElement,
+  ]);
 
   useEffect(() => {
     const handleLocate = (e: Event) => {
@@ -200,15 +252,13 @@ export default function Page() {
         scrollToElement(anchor);
       } else {
         setPendingLocateAnchor(anchor);
-        if (selectedYear !== 'all') {
-          setSelectedYear('all');
-        }
+        clearFiltersOnly();
       }
     };
 
     window.addEventListener('portfolio:locate-archive', handleLocate);
     return () => window.removeEventListener('portfolio:locate-archive', handleLocate);
-  }, [filteredAndSortedProjects, selectedYear, scrollToElement]);
+  }, [filteredAndSortedProjects, clearFiltersOnly, scrollToElement]);
 
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -270,13 +320,13 @@ export default function Page() {
       {/* Featured Director Showreel Split Hero */}
       <section className="py-10 md:py-14 border-b border-ink-faint">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-stretch">
-          <div className="lg:col-span-6 flex flex-col justify-between gap-6">
-            <div>
+          <div className="lg:col-span-6 min-w-0 flex flex-col justify-between gap-6">
+            <div className="min-w-0">
               <span className="font-mono text-xs text-accent uppercase tracking-[0.18em] block mb-4">
                 Featured Film · {featuredProject.year}
               </span>
-              <h1 className="font-display text-[clamp(2.25rem,4.5vw,4rem)] leading-[0.9] tracking-[-0.04em] uppercase text-ink mb-5 text-balance">
-                {featuredTitle}
+              <h1 className="font-display text-[clamp(1.65rem,4.2vw,3.75rem)] leading-[0.94] tracking-[-0.04em] uppercase text-ink mb-5 break-words [overflow-wrap:anywhere] max-w-full">
+                <BreakableTitle text={featuredTitle} />
               </h1>
               <p className="text-[1.05rem] text-ink-dim leading-relaxed max-w-[54ch] mb-4">
                 {featuredProject.description}
@@ -314,7 +364,7 @@ export default function Page() {
             </div>
           </div>
 
-          <div className="lg:col-span-6 flex">
+          <div className="lg:col-span-6 min-w-0 flex">
             <div
               role="button"
               tabIndex={0}
@@ -412,7 +462,7 @@ export default function Page() {
           scrollToElement('works-archive');
         }}
         onJumpToProject={(title) => {
-          setSelectedYear('all');
+          clearFiltersOnly();
           window.requestAnimationFrame(() => scrollToElement(getProjectAnchorId(title)));
         }}
         onOpenProject={(proj) => setModalProject(proj)}
@@ -422,78 +472,148 @@ export default function Page() {
       <section
         id="works-archive"
         aria-label="Project filtering and sorting controls"
-        className="py-5 border-b border-ink-faint flex flex-col lg:flex-row lg:items-center justify-between gap-4"
+        className="py-5 border-b border-ink-faint space-y-4"
       >
-        <div className="flex flex-wrap items-center gap-2">
-          <span className="font-mono text-[0.65rem] uppercase tracking-[0.15em] text-ink-dim mr-2 whitespace-nowrap">
-            Filter Year
-          </span>
-          <button
-            type="button"
-            onClick={() => setSelectedYear('all')}
-            aria-pressed={selectedYear === 'all'}
-            className={`min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-              selectedYear === 'all'
-                ? 'bg-ink text-bg border-ink'
-                : 'bg-transparent text-ink-dim border-ink-faint hover:text-ink hover:border-ink/40'
-            }`}
-          >
-            All Years
-          </button>
-          {availableYears.map((year) => (
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-4">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-mono text-[0.65rem] uppercase tracking-[0.15em] text-ink-dim mr-2 whitespace-nowrap">
+              Filter Year
+            </span>
             <button
-              key={year}
               type="button"
-              onClick={() => setSelectedYear(year)}
-              aria-pressed={selectedYear === year}
-              className={`min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border tabular-nums transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
-                selectedYear === year
+              onClick={() => setSelectedYear('all')}
+              aria-pressed={selectedYear === 'all'}
+              className={`min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                selectedYear === 'all'
                   ? 'bg-ink text-bg border-ink'
                   : 'bg-transparent text-ink-dim border-ink-faint hover:text-ink hover:border-ink/40'
               }`}
             >
-              {year}
+              All Years
             </button>
-          ))}
+            {availableYears.map((year) => (
+              <button
+                key={year}
+                type="button"
+                onClick={() => setSelectedYear(year)}
+                aria-pressed={selectedYear === year}
+                className={`min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border tabular-nums transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer ${
+                  selectedYear === year
+                    ? 'bg-ink text-bg border-ink'
+                    : 'bg-transparent text-ink-dim border-ink-faint hover:text-ink hover:border-ink/40'
+                }`}
+              >
+                {year}
+              </button>
+            ))}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-3 lg:justify-end">
+            <span className="font-mono text-xs text-ink-dim tabular-nums whitespace-nowrap mr-1">
+              {filteredAndSortedProjects.length} of {allProjects.length} Works
+            </span>
+
+            <label
+              htmlFor="project-sort"
+              className="inline-flex items-center gap-2 bg-[#151518] border border-ink-faint px-3 min-h-[40px] focus-within:border-ink transition-colors"
+            >
+              <ArrowUpDown size={14} className="text-ink-dim shrink-0" aria-hidden="true" />
+              <span className="font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim whitespace-nowrap">
+                Sort
+              </span>
+              <select
+                id="project-sort"
+                value={sortBy}
+                onChange={(e) => setSortBy(e.target.value as SortOption)}
+                className="bg-transparent text-ink font-mono text-xs py-2 pr-2 focus:outline-none cursor-pointer"
+              >
+                <option value="year-desc" className="bg-[#151518] text-ink">Year (Newest First)</option>
+                <option value="year-asc" className="bg-[#151518] text-ink">Year (Oldest First)</option>
+                <option value="title-asc" className="bg-[#151518] text-ink">Title (A–Z)</option>
+                <option value="title-desc" className="bg-[#151518] text-ink">Title (Z–A)</option>
+                <option value="date-desc" className="bg-[#151518] text-ink">Date Added (Newest)</option>
+                <option value="date-asc" className="bg-[#151518] text-ink">Date Added (Oldest)</option>
+              </select>
+            </label>
+
+            {isFilteredOrCustomSorted && (
+              <button
+                type="button"
+                onClick={resetControls}
+                className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim border border-ink-faint hover:text-ink hover:border-ink transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <RotateCcw size={12} aria-hidden="true" />
+                <span>Reset</span>
+              </button>
+            )}
+          </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 lg:justify-end">
-          <span className="font-mono text-xs text-ink-dim tabular-nums whitespace-nowrap mr-1">
-            {filteredAndSortedProjects.length} of {allProjects.length} Works
+        {/* Archive Edition, Artifact & Format Filters */}
+        <div className="flex flex-wrap items-center gap-2 pt-3 border-t border-ink-faint/60">
+          <span className="font-mono text-[0.65rem] uppercase tracking-[0.15em] text-ink-dim mr-2 whitespace-nowrap">
+            Refine
           </span>
 
-          <label
-            htmlFor="project-sort"
-            className="inline-flex items-center gap-2 bg-[#151518] border border-ink-faint px-3 min-h-[40px] focus-within:border-ink transition-colors"
+          <button
+            type="button"
+            onClick={() => setOnlyDirectorsCut((prev) => !prev)}
+            aria-pressed={onlyDirectorsCut}
+            className={`inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 font-mono text-[0.68rem] uppercase tracking-[0.1em] border transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+              onlyDirectorsCut
+                ? 'bg-accent/15 text-accent border-accent'
+                : 'bg-transparent text-ink-dim border-ink-faint hover:text-ink hover:border-ink/40'
+            }`}
           >
-            <ArrowUpDown size={14} className="text-ink-dim shrink-0" aria-hidden="true" />
-            <span className="font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim whitespace-nowrap">
-              Sort
-            </span>
-            <select
-              id="project-sort"
-              value={sortBy}
-              onChange={(e) => setSortBy(e.target.value as SortOption)}
-              className="bg-transparent text-ink font-mono text-xs py-2 pr-2 focus:outline-none cursor-pointer"
-            >
-              <option value="year-desc" className="bg-[#151518] text-ink">Year (Newest First)</option>
-              <option value="year-asc" className="bg-[#151518] text-ink">Year (Oldest First)</option>
-              <option value="title-asc" className="bg-[#151518] text-ink">Title (A–Z)</option>
-              <option value="title-desc" className="bg-[#151518] text-ink">Title (Z–A)</option>
-              <option value="date-desc" className="bg-[#151518] text-ink">Date Added (Newest)</option>
-              <option value="date-asc" className="bg-[#151518] text-ink">Date Added (Oldest)</option>
-            </select>
-          </label>
+            <Scissors size={12} aria-hidden="true" />
+            <span>Director&apos;s Cut ({directorsCutCount})</span>
+          </button>
 
-          {isFilteredOrCustomSorted && (
-            <button
-              type="button"
-              onClick={resetControls}
-              className="inline-flex items-center gap-1.5 min-h-[40px] px-3 py-2 font-mono text-[0.65rem] uppercase tracking-[0.12em] text-ink-dim border border-ink-faint hover:text-ink hover:border-ink transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer"
+          <button
+            type="button"
+            onClick={() => setOnlyWithScript((prev) => !prev)}
+            aria-pressed={onlyWithScript}
+            className={`inline-flex items-center gap-2 min-h-[38px] px-3.5 py-1.5 font-mono text-[0.68rem] uppercase tracking-[0.1em] border transition-colors duration-150 whitespace-nowrap shrink-0 cursor-pointer tabular-nums ${
+              onlyWithScript
+                ? 'bg-ink text-bg border-ink'
+                : 'bg-transparent text-ink-dim border-ink-faint hover:text-ink hover:border-ink/40'
+            }`}
+          >
+            <FileText size={12} aria-hidden="true" />
+            <span>Has Script ({scriptCount})</span>
+          </button>
+
+          {availableFormats.length > 0 && (
+            <label
+              htmlFor="format-filter"
+              className={`inline-flex items-center gap-2 bg-[#151518] border px-3 min-h-[38px] transition-colors focus-within:border-ink ${
+                selectedFormat !== 'all' ? 'border-accent/70' : 'border-ink-faint'
+              }`}
             >
-              <RotateCcw size={12} aria-hidden="true" />
-              <span>Reset</span>
-            </button>
+              <Film size={12} className="text-ink-dim shrink-0" aria-hidden="true" />
+              <span className="font-mono text-[0.62rem] uppercase tracking-[0.12em] text-ink-dim whitespace-nowrap">
+                Format
+              </span>
+              <select
+                id="format-filter"
+                value={selectedFormat}
+                onChange={(e) => setSelectedFormat(e.target.value)}
+                className="bg-transparent text-ink font-mono text-[0.68rem] py-1.5 pr-2 focus:outline-none cursor-pointer"
+              >
+                <option value="all" className="bg-[#151518] text-ink">
+                  All Formats
+                </option>
+                {availableFormats.map(([formatName, count]) => (
+                  <option
+                    key={formatName}
+                    value={formatName}
+                    className="bg-[#151518] text-ink"
+                  >
+                    {formatName} ({count})
+                  </option>
+                ))}
+              </select>
+            </label>
           )}
         </div>
       </section>
@@ -541,10 +661,11 @@ export default function Page() {
         {filteredAndSortedProjects.length > 0 ? (
           filteredAndSortedProjects.map((proj, idx) => (
             <Projectcard
-              key={`${proj.id || proj.youtubevideoid || proj.title}-${selectedYear}-${sortBy}`}
+              key={`${proj.id || proj.youtubevideoid || proj.title}-${selectedYear}-${selectedFormat}-${onlyDirectorsCut}-${onlyWithScript}-${sortBy}`}
               data={proj}
               index={idx}
               isActive={activeArchiveIndex === idx}
+              allProjects={allProjects}
             />
           ))
         ) : (
@@ -563,10 +684,18 @@ export default function Page() {
         )}
       </div>
 
+      {/* Cinematic Official Festival Laurels & Awards Marquee */}
+      <LaurelsMarquee
+        projects={allProjects}
+        onSelectFilm={(proj) => setModalProject(proj)}
+      />
+
       {modalProject && (
         <ProjectLightbox
           item={modalProject}
           initialTab="video"
+          allProjects={allProjects}
+          onSelectProject={(nextProj) => setModalProject(nextProj)}
           onClose={() => setModalProject(null)}
         />
       )}

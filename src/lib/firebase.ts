@@ -23,8 +23,16 @@ export const DRIVE_SCOPES = [
   'https://www.googleapis.com/auth/drive.scripts',
 ] as const;
 
+export const FORMS_SCOPES = [
+  'https://www.googleapis.com/auth/forms.body',
+  'https://www.googleapis.com/auth/forms.body.readonly',
+  'https://www.googleapis.com/auth/forms.responses.readonly',
+] as const;
+
+export const WORKSPACE_SCOPES = [...DRIVE_SCOPES, ...FORMS_SCOPES] as const;
+
 export const googleProvider = new GoogleAuthProvider();
-for (const scope of DRIVE_SCOPES) {
+for (const scope of WORKSPACE_SCOPES) {
   googleProvider.addScope(scope);
 }
 googleProvider.setCustomParameters({

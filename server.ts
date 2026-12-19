@@ -7,6 +7,8 @@ import { createServer as createViteServer } from 'vite';
 import contactHandler from './api/contact.ts';
 import newsletterHandler from './api/newsletter.ts';
 import youtubeFeedHandler from './api/youtube-feed.ts';
+import youtubeStatsHandler from './api/youtube-stats.ts';
+import youtubeFrameHandler from './api/youtube-frame.ts';
 import type { VercelRequest, VercelResponse } from './api/contact.ts';
 import { projects as baselineProjects, project } from './src/data/projects.ts';
 import { buildFilmMeta, getProjectSlug, slugifyTitle } from './src/utils/seo.ts';
@@ -144,6 +146,14 @@ async function startServer() {
 
   app.all('/api/youtube-feed', async (req, res) => {
     await youtubeFeedHandler(req as unknown as VercelRequest, res as unknown as VercelResponse);
+  });
+
+  app.all('/api/youtube-stats', async (req, res) => {
+    await youtubeStatsHandler(req as unknown as VercelRequest, res as unknown as VercelResponse);
+  });
+
+  app.all('/api/youtube-frame', async (req, res) => {
+    await youtubeFrameHandler(req as unknown as VercelRequest, res as unknown as VercelResponse);
   });
 
   if (!isProd) {
