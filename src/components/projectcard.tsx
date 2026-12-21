@@ -2,11 +2,25 @@ import { useState, useRef, useEffect, MouseEvent } from 'react';
 import { Link } from 'react-router-dom';
 import { extractdriveid } from '../utils/helpers';
 import { getProjectSlug } from '../utils/seo';
+import { copyFilmShareLink, isPersonCredit, slugifyPersonName } from '../utils/crew';
+import { useWatchlist } from '../context/watchlist-context';
 import { project } from '../data/projects';
-import { Clock, FileText, Layers, Maximize2, Eye, ArrowUpRight, Scissors } from 'lucide-react';
+import {
+  Bookmark,
+  Clock,
+  FileText,
+  Layers,
+  Maximize2,
+  Eye,
+  ArrowUpRight,
+  Scissors,
+  Link2,
+  Check,
+} from 'lucide-react';
 import ProjectLightbox, { LightboxTab } from './project-lightbox';
 import { BreakableTitle } from './breakable-title';
 import CommentaryWaveformPreview from './commentary-waveform-preview';
+import HoverTeaserPreview from './hover-teaser-preview';
 
 export function getProjectAnchorId(title: string): string {
   return title
@@ -41,6 +55,19 @@ export default function Projectcard({
     active: false,
   });
   const [reducedMotion, setReducedMotion] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [isVideoHovered, setIsVideoHovered] = useState(false);
+  const [isWatchActionHovered, setIsWatchActionHovered] = useState(false);
+  const watchlist = useWatchlist();
+  const filmSlug = getProjectSlug(data);
+  const isSaved = watchlist.has(filmSlug);
+
+  const handleCopyLink = async () => {
+    const ok = await copyFilmShareLink(data);
+    if (!ok) return;
+    setCopiedLink(true);
+    window.setTimeout(() => setCopiedLink(false), 2000);
+  };
 
   useEffect(() => {
     setThumbError(false);
@@ -139,22 +166,22 @@ export default function Projectcard({
   const videoPanelNumber = `0${panelCount}`;
   const storyboardPanelNumber = hasScript ? '02' : '01';
 
-  const entranceDelayMs = reducedMotion ? 0 : Math.min(index, 4) * 75;
+  const entranceDelayMs = reducedMotion ? 0 : Math.min(index, 5) * 60;
+  const staggerClass = `film-stagger-${Math.min(index, 11)}`;
+  const watchGlowActive = isWatchActionHovered || isVideoHovered;
 
   return (
     <>
       <section
         ref={sectionRef}
         id={getProjectAnchorId(data.title)}
-        style={
-          reducedMotion
-            ? undefined
-            : { transitionDelay: `${entranceDelayMs}ms` }
-        }
-        className={`min-h-[75vh] snap-start flex flex-col justify-center py-14 md:py-16 border-b transition-[opacity,transform,border-color] duration-[650ms] ease-[cubic-bezier(0.16,1,0.3,1)] will-change-[opacity,transform] ${
+        data-watch-glow={watchGlowActive ? 'true' : 'false'}
+        className={`project-editorial-watch-section min-h-[75vh] snap-start flex flex-col justify-center py-14 md:py-16 border-b ${
           isActive ? 'border-accent/70' : 'border-ink-faint'
         } ${
-          isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-6'
+          isVisible
+            ? `film-editorial-enter ${staggerClass}`
+            : 'opacity-0 translate-y-5 scale-[0.978]'
         }`}
       >
         <div
@@ -286,7 +313,14 @@ export default function Projectcard({
             <div className="pb-1 shrink-0 flex flex-wrap items-center gap-3">
               <button
                 type="button"
-                onClick={() => setLightboxTab('video')}
+                onMouseEnter={() => setIsWatchActionHovered(true)}
+                onMouseLeave={() => setIsWatchActionHovered(false)}
+                onFocus={() => setIsWatchActionHovered(true)}
+                onBlur={() => setIsWatchActionHovered(false)}
+                onClick={() => {
+                  setIsWatchActionHovered(false);
+                  setLightboxTab('video');
+                }}
                 className="min-h-[42px] font-mono bg-ink text-bg border border-ink py-2.5 px-5 text-[0.7rem] uppercase tracking-[0.1em] hover:bg-accent hover:border-accent hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 Watch Final Cut
@@ -307,6 +341,42 @@ export default function Projectcard({
                 <span>Share Page</span>
                 <ArrowUpRight size={12} aria-hidden="true" />
               </Link>
+              <button
+                type="button"
+                onClick={() => void handleCopyLink()}
+                aria-label={`Copy share link for ${shortTitle}`}
+                className={`min-h-[42px] inline-flex items-center gap-1.5 font-mono border py-2.5 px-4 text-[0.7rem] uppercase tracking-[0.1em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  copiedLink
+                    ? 'border-accent bg-accent/15 text-accent'
+                    : 'text-ink-dim border-ink-faint hover:text-ink hover:border-ink'
+                }`}
+              >
+                {copiedLink ? (
+                  <>
+                    <Check size={12} aria-hidden="true" />
+                    <span>Copied</span>
+                  </>
+                ) : (
+                  <>
+                    <Link2 size={12} aria-hidden="true" />
+                    <span>Copy Link</span>
+                  </>
+                )}
+              </button>
+              <button
+                type="button"
+                aria-pressed={isSaved}
+                onClick={() => watchlist.toggle(filmSlug)}
+                aria-label={isSaved ? `Remove ${shortTitle} from queue` : `Save ${shortTitle} to queue`}
+                className={`min-h-[42px] inline-flex items-center gap-1.5 font-mono border py-2.5 px-4 text-[0.7rem] uppercase tracking-[0.1em] transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isSaved
+                    ? 'border-accent bg-accent/15 text-accent'
+                    : 'text-ink-dim border-ink-faint hover:text-ink hover:border-ink'
+                }`}
+              >
+                <Bookmark size={12} fill={isSaved ? 'currentColor' : 'none'} aria-hidden="true" />
+                <span>{isSaved ? 'Saved' : 'Save'}</span>
+              </button>
               {data.substackurl && (
                 <a
                   href={data.substackurl}
@@ -326,21 +396,33 @@ export default function Projectcard({
             <div className="mb-8 py-4 border-y border-ink-faint/80 flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs font-mono">
               {data.credits && data.credits.length > 0 && (
                 <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-ink-dim">
-                  {data.credits.slice(0, 4).map((credit, idx) => (
-                    <span
-                      key={`${credit.role}-${credit.name}-${idx}`}
-                      className="inline-flex items-center gap-1.5"
-                    >
-                      <span className="text-ink-dim/70">{credit.role}:</span>
-                      <span className="text-ink/90">{credit.name}</span>
-                      {(idx < Math.min(data.credits!.length, 4) - 1 ||
-                        data.credits!.length > 4) && (
-                        <span className="ml-2.5 text-ink-faint" aria-hidden="true">
-                          /
-                        </span>
-                      )}
-                    </span>
-                  ))}
+                  {data.credits.slice(0, 4).map((credit, idx) => {
+                    const canLinkPerson = isPersonCredit(credit);
+                    return (
+                      <span
+                        key={`${credit.role}-${credit.name}-${idx}`}
+                        className="inline-flex items-center gap-1.5"
+                      >
+                        <span className="text-ink-dim/70">{credit.role}:</span>
+                        {canLinkPerson ? (
+                          <Link
+                            to={`/crew?person=${encodeURIComponent(slugifyPersonName(credit.name))}`}
+                            className="text-ink/90 hover:text-accent underline-offset-2 hover:underline transition-colors"
+                          >
+                            {credit.name}
+                          </Link>
+                        ) : (
+                          <span className="text-ink/90">{credit.name}</span>
+                        )}
+                        {(idx < Math.min(data.credits!.length, 4) - 1 ||
+                          data.credits!.length > 4) && (
+                          <span className="ml-2.5 text-ink-faint" aria-hidden="true">
+                            /
+                          </span>
+                        )}
+                      </span>
+                    );
+                  })}
                   {data.credits.length > 4 && (
                     <button
                       type="button"
@@ -375,10 +457,12 @@ export default function Projectcard({
             style={
               reducedMotion
                 ? undefined
-                : { transitionDelay: `${entranceDelayMs + 90}ms` }
+                : { transitionDelay: `${entranceDelayMs + 110}ms` }
             }
-            className={`${gridClass} transition-[opacity,transform] duration-[700ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
-              isVisible ? 'opacity-100 translate-y-0' : 'opacity-0 translate-y-4'
+            className={`${gridClass} origin-center transition-[opacity,transform] duration-[780ms] ease-[cubic-bezier(0.16,1,0.3,1)] ${
+              isVisible
+                ? 'opacity-100 translate-y-0 scale-100'
+                : 'opacity-0 translate-y-5 scale-[0.972]'
             }`}
           >
             {hasScript && scriptid && (
@@ -529,7 +613,8 @@ export default function Projectcard({
 
             {/* Motion Sequence Panel (adapts cleanly to full widescreen when video-only) */}
             <div
-              className={`bg-[#151518] border flex flex-col relative transition-[transform,border-color] duration-200 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.015] hover:-translate-y-0.5 z-10 hover:z-20 ${
+              data-watch-glow={watchGlowActive ? 'true' : 'false'}
+              className={`project-card-watch-glow bg-[#151518] border flex flex-col transition-[transform,border-color,box-shadow] duration-300 ease-[cubic-bezier(0.16,1,0.3,1)] hover:scale-[1.015] hover:-translate-y-0.5 z-10 hover:z-20 ${
                 data.isDirectorsCut
                   ? 'border-accent/55 hover:border-accent'
                   : 'border-ink-faint hover:border-ink/40'
@@ -547,7 +632,12 @@ export default function Projectcard({
               </div>
               <div
                 className="flex-1 relative overflow-hidden cursor-pointer group"
-                onClick={() => setLightboxTab('video')}
+                onMouseEnter={() => setIsVideoHovered(true)}
+                onMouseLeave={() => setIsVideoHovered(false)}
+                onClick={() => {
+                  setIsVideoHovered(false);
+                  setLightboxTab('video');
+                }}
               >
                 {!thumbError ? (
                   <img
@@ -563,7 +653,9 @@ export default function Projectcard({
                         setThumbError(true);
                       }
                     }}
-                    className="w-full h-full object-cover opacity-65 transition-opacity duration-300 group-hover:opacity-45"
+                    className={`ken-burns-img ${
+                      index % 2 === 1 ? 'ken-burns-img-alt' : ''
+                    } w-full h-full object-cover opacity-65 transition-opacity duration-500 ease-out group-hover:opacity-80`}
                     alt={`${data.title} video thumbnail`}
                   />
                 ) : (
@@ -573,7 +665,13 @@ export default function Projectcard({
                     </span>
                   </div>
                 )}
-                <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-black/70 via-transparent to-transparent" />
+                <HoverTeaserPreview
+                  previewId={`editorial-${data.youtubevideoid}-${index}`}
+                  youtubeVideoId={data.youtubevideoid}
+                  title={shortTitle}
+                  active={isVideoHovered && !lightboxTab}
+                />
+                <div className="pointer-events-none absolute inset-0 z-[6] bg-gradient-to-t from-black/70 via-transparent to-transparent" />
                 {data.isDirectorsCut && (
                   <div className="pointer-events-none absolute top-3 left-3 z-10 inline-flex items-center gap-1.5 px-2.5 py-1 bg-[#0c0c0e]/90 border border-accent text-accent font-mono text-[0.6rem] uppercase tracking-[0.14em] backdrop-blur-xs">
                     <Scissors size={10} className="shrink-0" aria-hidden="true" />
@@ -581,7 +679,7 @@ export default function Projectcard({
                   </div>
                 )}
                 <div
-                  className={`absolute inset-0 flex items-center justify-center ${
+                  className={`absolute inset-0 z-[7] flex items-center justify-center pointer-events-none ${
                     hasDirectorCommentary ? 'pb-16' : ''
                   }`}
                 >

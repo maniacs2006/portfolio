@@ -4,8 +4,25 @@ import Newsletter from './components/newsletter';
 import GlobalSearchModal from './components/global-search-modal';
 import ShortcutsHelpTooltip from './components/shortcuts-help-tooltip';
 import KeyboardShortcutsDialog from './components/keyboard-shortcuts-dialog';
-import { ArrowUp, Search, HelpCircle, Film, Aperture, SlidersHorizontal, X } from 'lucide-react';
+import {
+  ArrowUp,
+  Search,
+  HelpCircle,
+  Film,
+  Aperture,
+  SlidersHorizontal,
+  Volume2,
+  VolumeX,
+  X,
+} from 'lucide-react';
 import { hasOpenModal, isEditableTarget } from './utils/keyboard';
+import { useWatchlist } from './context/watchlist-context';
+import {
+  playArchiveClick,
+  readUiSoundEnabled,
+  subscribeUiSoundChange,
+  writeUiSoundEnabled,
+} from './utils/sound';
 
 type FilmGrainLevel = 'off' | 'normal' | 'high';
 
@@ -83,6 +100,7 @@ function readCinemaGradePreference(): CinemaGradeLevel {
 export default function Layout({ children }: { children: ReactNode }) {
   const location = useLocation();
   const isActive = (path: string) => location.pathname === path;
+  const watchlist = useWatchlist();
   const [scrollProgress, setScrollProgress] = useState(0);
   const mainRef = useRef<HTMLElement>(null);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -92,9 +110,25 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [lookOpen, setLookOpen] = useState(false);
   const [grainLevel, setGrainLevel] = useState<FilmGrainLevel>(() => readFilmGrainPreference());
   const [gradeLevel, setGradeLevel] = useState<CinemaGradeLevel>(() => readCinemaGradePreference());
+  const [uiSoundEnabled, setUiSoundEnabled] = useState<boolean>(() => readUiSoundEnabled());
   const lookContainerRef = useRef<HTMLDivElement>(null);
   const lookButtonRef = useRef<HTMLButtonElement>(null);
   const prevPathRef = useRef(location.pathname);
+
+  useEffect(() => {
+    return subscribeUiSoundChange((enabled) => {
+      setUiSoundEnabled(enabled);
+    });
+  }, []);
+
+  const handleToggleGlobalSound = () => {
+    const next = !uiSoundEnabled;
+    setUiSoundEnabled(next);
+    writeUiSoundEnabled(next);
+    if (next) {
+      playArchiveClick('tab', true);
+    }
+  };
 
   const hasEnhancedLook = grainLevel === 'high' || gradeLevel !== 'off';
 
@@ -292,7 +326,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               to="/"
               className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 ${
                 isGlitchingNav ? 'nav-link-glitching' : ''
-              } ${isActive('/') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}
+              } ${isActive('/') ? 'nav-link-active text-ink' : 'text-ink-dim hover:text-ink'}`}
             >
               Selected Works
             </Link>
@@ -301,9 +335,27 @@ export default function Layout({ children }: { children: ReactNode }) {
               style={isGlitchingNav ? { animationDelay: '25ms' } : undefined}
               className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 ${
                 isGlitchingNav ? 'nav-link-glitching' : ''
-              } ${isActive('/about') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}
+              } ${isActive('/about') ? 'nav-link-active text-ink' : 'text-ink-dim hover:text-ink'}`}
             >
               About
+            </Link>
+            <Link
+              to="/crew"
+              style={isGlitchingNav ? { animationDelay: '35ms' } : undefined}
+              className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 ${
+                isGlitchingNav ? 'nav-link-glitching' : ''
+              } ${isActive('/crew') ? 'nav-link-active text-ink' : 'text-ink-dim hover:text-ink'}`}
+            >
+              Crew
+            </Link>
+            <Link
+              to="/queue"
+              style={isGlitchingNav ? { animationDelay: '40ms' } : undefined}
+              className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 tabular-nums ${
+                isGlitchingNav ? 'nav-link-glitching' : ''
+              } ${isActive('/queue') ? 'nav-link-active text-ink' : 'text-ink-dim hover:text-ink'}`}
+            >
+              Queue{watchlist.count > 0 ? ` (${watchlist.count})` : ''}
             </Link>
             <a
               href="https://linktr.ee/hussainwithacybershot"
@@ -321,7 +373,7 @@ export default function Layout({ children }: { children: ReactNode }) {
               style={isGlitchingNav ? { animationDelay: '65ms' } : undefined}
               className={`nav-link-cinematic font-medium text-[0.65rem] md:text-[0.8rem] uppercase tracking-[0.05em] whitespace-nowrap shrink-0 ${
                 isGlitchingNav ? 'nav-link-glitching' : ''
-              } ${isActive('/contact') ? 'text-ink' : 'text-ink-dim hover:text-ink'}`}
+              } ${isActive('/contact') ? 'nav-link-active text-ink' : 'text-ink-dim hover:text-ink'}`}
             >
               Contact
             </Link>
@@ -358,6 +410,36 @@ export default function Layout({ children }: { children: ReactNode }) {
                   aria-label="Custom cinema look active"
                 />
               )}
+            </button>
+            <button
+              type="button"
+              onClick={handleToggleGlobalSound}
+              aria-pressed={!uiSoundEnabled}
+              aria-label={
+                uiSoundEnabled
+                  ? 'Mute all UI sound effects'
+                  : 'Unmute all UI sound effects'
+              }
+              title={uiSoundEnabled ? 'Mute UI Sound Effects' : 'Unmute UI Sound Effects'}
+              className={`inline-flex items-center justify-between gap-2 md:w-full md:mt-1 min-h-[34px] px-2.5 md:px-3 py-1.5 font-mono text-[0.62rem] md:text-[0.7rem] uppercase tracking-[0.1em] border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                !uiSoundEnabled
+                  ? 'border-accent/65 text-accent bg-[#151518]'
+                  : 'border-ink-faint text-ink-dim hover:text-ink hover:border-ink'
+              }`}
+            >
+              <span className="inline-flex items-center gap-2">
+                {uiSoundEnabled ? (
+                  <Volume2 size={12} aria-hidden="true" />
+                ) : (
+                  <VolumeX size={12} aria-hidden="true" />
+                )}
+                <span className="hidden sm:inline">
+                  {uiSoundEnabled ? 'Sound' : 'Muted'}
+                </span>
+              </span>
+              <span className="hidden md:inline text-[0.58rem] uppercase tracking-[0.1em] text-ink-dim/80">
+                {uiSoundEnabled ? 'On' : 'Off'}
+              </span>
             </button>
           </nav>
           {lookOpen && (
@@ -475,7 +557,9 @@ export default function Layout({ children }: { children: ReactNode }) {
         className="flex-1 overflow-y-auto overflow-x-hidden px-4 md:px-16 snap-y snap-proximity relative print:overflow-visible print:px-0 print:snap-none"
         onScroll={handleScroll}
       >
-        {children}
+        <div key={location.pathname} className="route-page-transition">
+          {children}
+        </div>
         
         {/* Footer Content */}
         <div className="py-24 grid grid-cols-1 md:grid-cols-[1.5fr_1fr] gap-16 snap-start print:hidden">

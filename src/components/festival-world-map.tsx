@@ -15,6 +15,7 @@ import {
 import {
   Award,
   Globe,
+  Layers,
   MapPin,
   Plus,
   Search,
@@ -23,6 +24,7 @@ import {
   X,
   AlertCircle,
   LocateFixed,
+  Edit3,
 } from 'lucide-react';
 import { onAuthStateChanged } from 'firebase/auth';
 import {
@@ -58,6 +60,20 @@ interface StoredFestivalPin {
   year: number;
 }
 
+interface PositionedFestivalPin {
+  pin: StoredFestivalPin;
+  position: google.maps.LatLngLiteral;
+}
+
+interface PinCluster {
+  id: string;
+  pins: PositionedFestivalPin[];
+  position: google.maps.LatLngLiteral;
+  highestCategory: ScreeningCategory;
+  categoryCounts: Record<ScreeningCategory, number>;
+  isCoLocated: boolean;
+}
+
 interface PlacePredictionItem {
   placeId: string;
   primaryText: string;
@@ -66,36 +82,180 @@ interface PlacePredictionItem {
 }
 
 interface FestivalWorldMapProps {
-  projects: project[];
+  projects?: project[];
+  embedded?: boolean;
+  externalProvider?: boolean;
+  mapDomId?: string;
+  focusedPinId?: string | null;
+  onRequestEditPin?: (pinId: string) => void;
+  onAddVenueClick?: () => void;
 }
 
 const ATTRIBUTION_ID = 'gmp_mcp_codeassist_v1_aistudio';
 const WORLD_CENTER: google.maps.LatLngLiteral = { lat: 24, lng: 12 };
 const WORLD_ZOOM = 2;
+const CLUSTER_RADIUS_PX = 56;
+const COLOCATED_RADIUS_PX = 6;
+const MAX_CLUSTER_ZOOM = 12;
+
+const CATEGORY_TIER: Record<ScreeningCategory, number> = {
+  award: 3,
+  selection: 2,
+  screening: 1,
+};
 
 const CATEGORY_META: Record<
   ScreeningCategory,
-  { label: string; markerBg: string; markerBorder: string; textClass: string }
+  {
+    label: string;
+    markerClass: string;
+    clusterBorderClass: string;
+    pulseClass: string;
+    dotClass: string;
+    textClass: string;
+  }
 > = {
   award: {
     label: 'Award Winner',
-    markerBg: '#f59e0b',
-    markerBorder: '#fef3c7',
+    markerClass: 'bg-amber-500 border-amber-100',
+    clusterBorderClass: 'border-amber-400',
+    pulseClass: 'festival-pin-pulse-award',
+    dotClass: 'bg-amber-400',
     textClass: 'text-amber-400',
   },
   selection: {
     label: 'Official Selection',
-    markerBg: '#ff3e00',
-    markerBorder: '#ffe4dc',
+    markerClass: 'bg-accent border-[#ffe4dc]',
+    clusterBorderClass: 'border-accent',
+    pulseClass: 'festival-pin-pulse-selection',
+    dotClass: 'bg-accent',
     textClass: 'text-accent',
   },
   screening: {
     label: 'Screening',
-    markerBg: '#f0f0f2',
-    markerBorder: '#0c0c0e',
+    markerClass: 'bg-ink border-[#0c0c0e]',
+    clusterBorderClass: 'border-ink',
+    pulseClass: 'festival-pin-pulse-screening',
+    dotClass: 'bg-ink',
     textClass: 'text-ink',
   },
 };
+
+function latLngToWorldPx(pos: google.maps.LatLngLiteral, zoom: number): { x: number; y: number; scale: number } {
+  const scale = 256 * Math.pow(2, zoom);
+  const sinLat = Math.sin((pos.lat * Math.PI) / 180);
+  const clamped = Math.min(0.9999, Math.max(-0.9999, sinLat));
+  const x = ((pos.lng + 180) / 360) * scale;
+  const y = (0.5 - Math.log((1 + clamped) / (1 - clamped)) / (4 * Math.PI)) * scale;
+  return { x, y, scale };
+}
+
+function buildPinClusters(
+  items: PositionedFestivalPin[],
+  zoom: number,
+  enabled: boolean
+): PinCluster[] {
+  if (items.length === 0) return [];
+  const safeZoom = Number.isFinite(zoom) ? zoom : WORLD_ZOOM;
+  const radiusPx = !enabled || safeZoom > MAX_CLUSTER_ZOOM ? COLOCATED_RADIUS_PX : CLUSTER_RADIUS_PX;
+
+  const sorted = [...items].sort((a, b) => {
+    const tierDiff = CATEGORY_TIER[b.pin.category] - CATEGORY_TIER[a.pin.category];
+    if (tierDiff !== 0) return tierDiff;
+    return b.pin.year - a.pin.year || a.pin.festivalName.localeCompare(b.pin.festivalName);
+  });
+
+  const groups: Array<{
+    members: PositionedFestivalPin[];
+    centerPx: { x: number; y: number; scale: number };
+    refLng: number;
+    sumLat: number;
+    sumLngOffset: number;
+  }> = [];
+
+  for (const item of sorted) {
+    const px = latLngToWorldPx(item.position, safeZoom);
+    let matched: (typeof groups)[number] | null = null;
+    let bestDist = Infinity;
+
+    for (const group of groups) {
+      const rawDx = Math.abs(px.x - group.centerPx.x);
+      const dx = Math.min(rawDx, px.scale - rawDx);
+      const dy = px.y - group.centerPx.y;
+      const dist = Math.hypot(dx, dy);
+      if (dist <= radiusPx && dist < bestDist) {
+        bestDist = dist;
+        matched = group;
+      }
+    }
+
+    if (matched) {
+      matched.members.push(item);
+      let lngDelta = item.position.lng - matched.refLng;
+      if (lngDelta > 180) lngDelta -= 360;
+      if (lngDelta < -180) lngDelta += 360;
+      matched.sumLat += item.position.lat;
+      matched.sumLngOffset += lngDelta;
+      const avgLat = matched.sumLat / matched.members.length;
+      const avgLngRaw = matched.refLng + matched.sumLngOffset / matched.members.length;
+      const avgLng = ((((avgLngRaw + 180) % 360) + 360) % 360) - 180;
+      matched.centerPx = latLngToWorldPx({ lat: avgLat, lng: avgLng }, safeZoom);
+    } else {
+      groups.push({
+        members: [item],
+        centerPx: px,
+        refLng: item.position.lng,
+        sumLat: item.position.lat,
+        sumLngOffset: 0,
+      });
+    }
+  }
+
+  return groups.map((group) => {
+    const count = group.members.length;
+    const avgLat = group.sumLat / count;
+    const avgLngRaw = group.refLng + group.sumLngOffset / count;
+    const avgLng = ((((avgLngRaw + 180) % 360) + 360) % 360) - 180;
+
+    let maxLatSpan = 0;
+    let maxLngSpan = 0;
+    const categoryCounts: Record<ScreeningCategory, number> = {
+      award: 0,
+      selection: 0,
+      screening: 0,
+    };
+    let highestCategory: ScreeningCategory = 'screening';
+
+    for (const member of group.members) {
+      categoryCounts[member.pin.category] += 1;
+      if (CATEGORY_TIER[member.pin.category] > CATEGORY_TIER[highestCategory]) {
+        highestCategory = member.pin.category;
+      }
+      maxLatSpan = Math.max(maxLatSpan, Math.abs(member.position.lat - avgLat));
+      let lngDiff = Math.abs(member.position.lng - avgLng);
+      if (lngDiff > 180) lngDiff = 360 - lngDiff;
+      maxLngSpan = Math.max(maxLngSpan, lngDiff);
+    }
+
+    const memberIds = group.members.map((m) => m.pin.id).sort().join('|');
+    return {
+      id: count === 1 ? group.members[0].pin.id : `cluster-${memberIds}`,
+      pins: group.members,
+      position: count === 1 ? group.members[0].position : { lat: avgLat, lng: avgLng },
+      highestCategory,
+      categoryCounts,
+      isCoLocated: maxLatSpan < 0.02 && maxLngSpan < 0.02,
+    };
+  });
+}
+
+function getPulseDelayClass(seed: string): string {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i += 1) {
+    hash = (hash * 31 + seed.charCodeAt(i)) % 97;
+  }
+  return `festival-pulse-delay-${hash % 4}`;
+}
 
 function isQuotaError(err: unknown): boolean {
   const msg = String(err || '').toLowerCase();
@@ -115,6 +275,7 @@ function FestivalMarkerItem({
   onSelect,
   onCloseInfo,
   onRemove,
+  onEdit,
 }: {
   pin: StoredFestivalPin;
   position: google.maps.LatLngLiteral;
@@ -123,9 +284,11 @@ function FestivalMarkerItem({
   onSelect: (id: string) => void;
   onCloseInfo: () => void;
   onRemove: (id: string) => void;
+  onEdit?: (id: string) => void;
 }) {
   const [markerRef, marker] = useAdvancedMarkerRef();
   const meta = CATEGORY_META[pin.category];
+  const delayClass = getPulseDelayClass(pin.id);
 
   return (
     <>
@@ -133,28 +296,38 @@ function FestivalMarkerItem({
         ref={markerRef}
         position={position}
         title={`${pin.festivalName} — ${pin.filmTitle}`}
-        zIndex={isSelected ? 20 : pin.category === 'award' ? 12 : 8}
+        zIndex={isSelected ? 30 : pin.category === 'award' ? 14 : 9}
         onClick={() => onSelect(pin.id)}
       >
-        <button
-          type="button"
-          aria-label={`${pin.festivalName}, ${pin.locationLabel} (${meta.label})`}
-          className={`flex items-center justify-center w-7 h-7 border-2 rotate-45 shadow-lg transition-transform duration-150 cursor-pointer ${
-            isSelected ? 'scale-125' : 'hover:scale-115'
-          }`}
-          style={{
-            backgroundColor: meta.markerBg,
-            borderColor: meta.markerBorder,
-          }}
-        >
-          <span className="-rotate-45 flex items-center justify-center text-[#0c0c0e]">
-            {pin.category === 'award' ? (
-              <Award size={12} strokeWidth={2.4} aria-hidden="true" />
-            ) : (
-              <span className="w-1.5 h-1.5 bg-[#0c0c0e]" />
-            )}
-          </span>
-        </button>
+        <div className="relative flex items-center justify-center w-7 h-7">
+          <span
+            aria-hidden="true"
+            className={`festival-pin-pulse ${meta.pulseClass} ${
+              isSelected ? 'festival-pin-pulse-selected' : delayClass
+            }`}
+          />
+          {isSelected && (
+            <span
+              aria-hidden="true"
+              className={`festival-pin-pulse festival-pin-pulse-selected festival-pin-pulse-ring-b ${meta.pulseClass}`}
+            />
+          )}
+          <button
+            type="button"
+            aria-label={`${pin.festivalName}, ${pin.locationLabel} (${meta.label})`}
+            className={`relative z-10 flex items-center justify-center w-7 h-7 border-2 rotate-45 shadow-lg transition-transform duration-150 cursor-pointer ${
+              meta.markerClass
+            } ${isSelected ? 'scale-125' : 'hover:scale-115'}`}
+          >
+            <span className="-rotate-45 flex items-center justify-center text-[#0c0c0e]">
+              {pin.category === 'award' ? (
+                <Award size={12} strokeWidth={2.4} aria-hidden="true" />
+              ) : (
+                <span className="w-1.5 h-1.5 bg-[#0c0c0e]" />
+              )}
+            </span>
+          </button>
+        </div>
       </AdvancedMarker>
 
       {isSelected && marker && (
@@ -186,16 +359,201 @@ function FestivalMarkerItem({
               )}
             </div>
             {isAdmin && (
-              <button
-                type="button"
-                onClick={() => onRemove(pin.id)}
-                className="mt-2.5 inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-neutral-500 hover:text-red-600 transition-colors cursor-pointer"
-              >
-                <Trash2 size={10} aria-hidden="true" />
-                <span>Remove Pin</span>
-              </button>
+              <div className="mt-2.5 flex items-center gap-3">
+                {onEdit && (
+                  <button
+                    type="button"
+                    onClick={() => onEdit(pin.id)}
+                    className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-neutral-700 hover:text-[#d93600] transition-colors cursor-pointer"
+                  >
+                    <Edit3 size={10} aria-hidden="true" />
+                    <span>Edit Pin</span>
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={() => onRemove(pin.id)}
+                  className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-neutral-500 hover:text-red-600 transition-colors cursor-pointer"
+                >
+                  <Trash2 size={10} aria-hidden="true" />
+                  <span>Remove</span>
+                </button>
+              </div>
             )}
           </div>
+        </InfoWindow>
+      )}
+    </>
+  );
+}
+
+function ClusterMarkerItem({
+  cluster,
+  isOpen,
+  selectedPinId,
+  isAdmin,
+  onClusterClick,
+  onSelectMemberPin,
+  onClearMemberPin,
+  onCloseInfo,
+  onRemove,
+  onEdit,
+}: {
+  cluster: PinCluster;
+  isOpen: boolean;
+  selectedPinId: string | null;
+  isAdmin: boolean;
+  onClusterClick: (cluster: PinCluster) => void;
+  onSelectMemberPin: (pinId: string) => void;
+  onClearMemberPin: () => void;
+  onCloseInfo: () => void;
+  onRemove: (id: string) => void;
+  onEdit?: (id: string) => void;
+}) {
+  const [markerRef, marker] = useAdvancedMarkerRef();
+  const meta = CATEGORY_META[cluster.highestCategory];
+  const count = cluster.pins.length;
+  const delayClass = getPulseDelayClass(cluster.id);
+  const selectedMember = selectedPinId
+    ? cluster.pins.find((m) => m.pin.id === selectedPinId)?.pin || null
+    : null;
+  const showInfo = isOpen || Boolean(selectedMember);
+
+  const summaryParts: string[] = [];
+  if (cluster.categoryCounts.award > 0) {
+    summaryParts.push(`${cluster.categoryCounts.award} award`);
+  }
+  if (cluster.categoryCounts.selection > 0) {
+    summaryParts.push(`${cluster.categoryCounts.selection} selection`);
+  }
+  if (cluster.categoryCounts.screening > 0) {
+    summaryParts.push(`${cluster.categoryCounts.screening} screening`);
+  }
+
+  const sizeClass = count >= 5 ? 'w-10 h-10' : 'w-9 h-9';
+
+  return (
+    <>
+      <AdvancedMarker
+        ref={markerRef}
+        position={cluster.position}
+        title={`${count} festival screenings (${summaryParts.join(', ')})`}
+        zIndex={showInfo ? 28 : 16 + Math.min(count, 8)}
+        onClick={() => onClusterClick(cluster)}
+      >
+        <div className={`relative flex items-center justify-center ${sizeClass}`}>
+          <span
+            aria-hidden="true"
+            className={`festival-cluster-pulse ${meta.pulseClass} ${delayClass}`}
+          />
+          <button
+            type="button"
+            aria-label={`Cluster of ${count} festival screenings: ${summaryParts.join(', ')}`}
+            className={`relative z-10 flex items-center justify-center ${sizeClass} bg-[#121215]/95 border-2 ${meta.clusterBorderClass} rotate-45 shadow-xl transition-transform duration-150 hover:scale-110 cursor-pointer ${
+              showInfo ? 'scale-115' : ''
+            }`}
+          >
+            <span className="-rotate-45 flex flex-col items-center justify-center leading-none">
+              <span className={`font-mono text-xs font-bold tabular-nums ${meta.textClass}`}>
+                {count}
+              </span>
+            </span>
+          </button>
+        </div>
+      </AdvancedMarker>
+
+      {showInfo && marker && (
+        <InfoWindow anchor={marker} maxWidth={290} onCloseClick={onCloseInfo}>
+          {selectedMember ? (
+            <div className="p-1 text-neutral-900 font-sans">
+              <div className="flex items-center justify-between gap-2 mb-1">
+                <span className="font-mono text-[10px] uppercase tracking-[0.12em] font-semibold text-[#d93600]">
+                  {CATEGORY_META[selectedMember.category].label} · {selectedMember.year}
+                </span>
+                <button
+                  type="button"
+                  onClick={onClearMemberPin}
+                  className="font-mono text-[9px] uppercase tracking-[0.08em] text-neutral-500 hover:text-neutral-900 underline cursor-pointer"
+                >
+                  All ({count})
+                </button>
+              </div>
+              <h4 className="font-bold text-sm leading-snug text-neutral-950">
+                {selectedMember.festivalName}
+              </h4>
+              <p className="text-[11px] text-neutral-600 mt-0.5 leading-snug">
+                {selectedMember.locationLabel}
+              </p>
+              <div className="mt-2 pt-2 border-t border-neutral-200 space-y-1">
+                <p className="font-mono text-[10px] uppercase tracking-[0.08em] text-neutral-800">
+                  Film: <span className="font-semibold">{selectedMember.filmTitle}</span>
+                </p>
+                {selectedMember.awardNote && (
+                  <p className="text-[11px] text-neutral-700 leading-snug">
+                    {selectedMember.awardNote}
+                  </p>
+                )}
+              </div>
+              {isAdmin && (
+                <div className="mt-2.5 flex items-center gap-3">
+                  {onEdit && (
+                    <button
+                      type="button"
+                      onClick={() => onEdit(selectedMember.id)}
+                      className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-neutral-700 hover:text-[#d93600] transition-colors cursor-pointer"
+                    >
+                      <Edit3 size={10} aria-hidden="true" />
+                      <span>Edit Pin</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => onRemove(selectedMember.id)}
+                    className="inline-flex items-center gap-1 font-mono text-[10px] uppercase tracking-[0.1em] text-neutral-500 hover:text-red-600 transition-colors cursor-pointer"
+                  >
+                    <Trash2 size={10} aria-hidden="true" />
+                    <span>Remove</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          ) : (
+            <div className="p-1 text-neutral-900 font-sans">
+              <div className="flex items-center justify-between gap-2 pb-1.5 mb-1.5 border-b border-neutral-200">
+                <span className="font-mono text-[10px] uppercase tracking-[0.12em] font-semibold text-neutral-950">
+                  {count} Screenings Clustered
+                </span>
+                <span className="font-mono text-[9px] uppercase tracking-[0.08em] text-neutral-500">
+                  {summaryParts.join(' · ')}
+                </span>
+              </div>
+              <div className="max-h-48 overflow-y-auto divide-y divide-neutral-200">
+                {cluster.pins.map(({ pin }) => (
+                  <button
+                    key={pin.id}
+                    type="button"
+                    onClick={() => onSelectMemberPin(pin.id)}
+                    className="w-full text-left py-1.5 px-1 hover:bg-neutral-100 transition-colors cursor-pointer"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-mono text-[9px] uppercase tracking-[0.1em] text-[#d93600] font-semibold">
+                        {CATEGORY_META[pin.category].label}
+                      </span>
+                      <span className="font-mono text-[9px] text-neutral-500 tabular-nums">
+                        {pin.year}
+                      </span>
+                    </div>
+                    <p className="text-xs font-semibold text-neutral-950 leading-snug">
+                      {pin.festivalName}
+                    </p>
+                    <p className="text-[10px] text-neutral-600 truncate">
+                      {pin.filmTitle} · {pin.locationLabel}
+                    </p>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </InfoWindow>
       )}
     </>
@@ -207,20 +565,33 @@ function FestivalMapInner({
   pins,
   isAdmin,
   pinsLoading,
+  embedded = false,
+  mapDomId = 'festival-world-map',
+  focusedPinId = null,
+  onRequestEditPin,
+  onAddVenueClick,
 }: {
   projects: project[];
   pins: StoredFestivalPin[];
   isAdmin: boolean;
   pinsLoading: boolean;
+  embedded?: boolean;
+  mapDomId?: string;
+  focusedPinId?: string | null;
+  onRequestEditPin?: (pinId: string) => void;
+  onAddVenueClick?: () => void;
 }) {
   const apiStatus = useApiLoadingStatus();
-  const map = useMap('festival-world-map');
+  const map = useMap(mapDomId);
   const placesLib = useMapsLibrary('places');
 
   const [positionsByPlaceId, setPositionsByPlaceId] = useState<
     Record<string, google.maps.LatLngLiteral>
   >({});
   const [selectedPinId, setSelectedPinId] = useState<string | null>(null);
+  const [openClusterId, setOpenClusterId] = useState<string | null>(null);
+  const [currentZoom, setCurrentZoom] = useState<number>(WORLD_ZOOM);
+  const [clusteringEnabled, setClusteringEnabled] = useState<boolean>(true);
   const [filterCategory, setFilterCategory] = useState<'all' | ScreeningCategory>('all');
   const [sidebarTab, setSidebarTab] = useState<'pins' | 'archive'>(
     pins.length > 0 ? 'pins' : 'archive'
@@ -498,6 +869,41 @@ function FestivalMapInner({
     return pins.filter((p) => p.category === filterCategory);
   }, [pins, filterCategory]);
 
+  const positionedPins = useMemo<PositionedFestivalPin[]>(() => {
+    const list: PositionedFestivalPin[] = [];
+    for (const pin of filteredPins) {
+      const coords = positionsByPlaceId[pin.placeId];
+      if (coords) {
+        list.push({ pin, position: coords });
+      }
+    }
+    return list;
+  }, [filteredPins, positionsByPlaceId]);
+
+  const mapClusters = useMemo(
+    () => buildPinClusters(positionedPins, currentZoom, clusteringEnabled),
+    [positionedPins, currentZoom, clusteringEnabled]
+  );
+
+  const activeClusterCount = useMemo(
+    () => mapClusters.filter((cluster) => cluster.pins.length > 1).length,
+    [mapClusters]
+  );
+
+  useEffect(() => {
+    if (!focusedPinId) return;
+    const match = pins.find((p) => p.id === focusedPinId);
+    if (!match) return;
+    setFilterCategory('all');
+    setOpenClusterId(null);
+    setSelectedPinId(match.id);
+    const coords = positionsByPlaceId[match.placeId];
+    if (map && coords) {
+      map.panTo(coords);
+      map.setZoom(Math.max(map.getZoom() || WORLD_ZOOM, 8));
+    }
+  }, [focusedPinId, pins, positionsByPlaceId, map]);
+
   const counts = useMemo(
     () => ({
       all: pins.length,
@@ -532,16 +938,50 @@ function FestivalMapInner({
   }, [projects]);
 
   const handleFocusPin = (pin: StoredFestivalPin) => {
+    setOpenClusterId(null);
     setSelectedPinId(pin.id);
     const coords = positionsByPlaceId[pin.placeId];
     if (map && coords) {
       map.panTo(coords);
-      map.setZoom(Math.max(map.getZoom() || WORLD_ZOOM, 6));
+      map.setZoom(Math.max(map.getZoom() || WORLD_ZOOM, 8));
     }
   };
 
+  const handleClusterClick = useCallback(
+    (cluster: PinCluster) => {
+      setSelectedPinId(null);
+      if (cluster.isCoLocated || currentZoom >= MAX_CLUSTER_ZOOM) {
+        setOpenClusterId(cluster.id);
+        if (map) {
+          map.panTo(cluster.position);
+        }
+        return;
+      }
+
+      setOpenClusterId(null);
+      if (map && typeof google !== 'undefined') {
+        const bounds = new google.maps.LatLngBounds();
+        for (const member of cluster.pins) {
+          bounds.extend(member.position);
+        }
+        const prevZoom = map.getZoom() ?? currentZoom;
+        map.fitBounds(bounds, 72);
+        window.setTimeout(() => {
+          const nextZoom = map.getZoom();
+          if (typeof nextZoom === 'number' && nextZoom <= prevZoom) {
+            map.setZoom(Math.min(MAX_CLUSTER_ZOOM + 1, prevZoom + 2));
+          }
+        }, 120);
+      } else {
+        setOpenClusterId(cluster.id);
+      }
+    },
+    [currentZoom, map]
+  );
+
   const handleResetWorldView = () => {
     setSelectedPinId(null);
+    setOpenClusterId(null);
     if (!map) return;
     if (filteredPins.length > 1 && typeof google !== 'undefined') {
       const bounds = new google.maps.LatLngBounds();
@@ -565,10 +1005,16 @@ function FestivalMapInner({
   const mapsFailed =
     apiStatus === APILoadingStatus.FAILED || apiStatus === APILoadingStatus.AUTH_FAILURE;
 
+  const mapHeightClass = embedded
+    ? 'h-[360px] sm:h-[400px] lg:h-[430px]'
+    : 'h-[420px] sm:h-[460px] lg:h-[520px]';
+
   return (
     <div className="grid grid-cols-1 lg:grid-cols-12 border border-ink-faint bg-[#121215]">
-      {/* Map Viewport Column (CF2: explicit height so map never collapses) */}
-      <div className="lg:col-span-8 relative border-b lg:border-b-0 lg:border-r border-ink-faint bg-[#0c0c0e] h-[420px] sm:h-[460px] lg:h-[520px]">
+      {/* Map Viewport Column (explicit height so map never collapses) */}
+      <div
+        className={`lg:col-span-8 relative border-b lg:border-b-0 lg:border-r border-ink-faint bg-[#0c0c0e] ${mapHeightClass}`}
+      >
         {mapsFailed ? (
           <div className="w-full h-full flex flex-col items-center justify-center p-8 text-center">
             <AlertCircle size={28} className="text-accent mb-3" aria-hidden="true" />
@@ -581,7 +1027,7 @@ function FestivalMapInner({
           </div>
         ) : (
           <GoogleMap
-            id="festival-world-map"
+            id={mapDomId}
             mapId="DEMO_MAP_ID"
             colorScheme={ColorScheme.DARK}
             defaultCenter={WORLD_CENTER}
@@ -593,30 +1039,85 @@ function FestivalMapInner({
             streetViewControl={false}
             fullscreenControl={false}
             internalUsageAttributionIds={[ATTRIBUTION_ID]}
+            onZoomChanged={(ev) => {
+              const nextZoom = ev.map.getZoom();
+              if (typeof nextZoom === 'number') {
+                setCurrentZoom(nextZoom);
+              }
+            }}
+            onIdle={(ev) => {
+              const nextZoom = ev.map.getZoom();
+              if (typeof nextZoom === 'number') {
+                setCurrentZoom(nextZoom);
+              }
+            }}
             style={{ width: '100%', height: '100%' }}
           >
-            {filteredPins.map((pin) => {
-              const coords = positionsByPlaceId[pin.placeId];
-              if (!coords) return null;
-              return (
+            {mapClusters.map((cluster) =>
+              cluster.pins.length === 1 ? (
                 <FestivalMarkerItem
-                  key={pin.id}
-                  pin={pin}
-                  position={coords}
-                  isSelected={selectedPinId === pin.id}
+                  key={cluster.pins[0].pin.id}
+                  pin={cluster.pins[0].pin}
+                  position={cluster.position}
+                  isSelected={selectedPinId === cluster.pins[0].pin.id}
                   isAdmin={isAdmin}
-                  onSelect={(id) => setSelectedPinId(id)}
+                  onSelect={(id) => {
+                    setOpenClusterId(null);
+                    setSelectedPinId(id);
+                  }}
                   onCloseInfo={() => setSelectedPinId(null)}
                   onRemove={(id) => void handleRemovePin(id)}
+                  onEdit={onRequestEditPin}
                 />
-              );
-            })}
+              ) : (
+                <ClusterMarkerItem
+                  key={cluster.id}
+                  cluster={cluster}
+                  isOpen={openClusterId === cluster.id}
+                  selectedPinId={selectedPinId}
+                  isAdmin={isAdmin}
+                  onClusterClick={handleClusterClick}
+                  onSelectMemberPin={(pinId) => {
+                    setOpenClusterId(cluster.id);
+                    setSelectedPinId(pinId);
+                  }}
+                  onClearMemberPin={() => {
+                    setSelectedPinId(null);
+                    setOpenClusterId(cluster.id);
+                  }}
+                  onCloseInfo={() => {
+                    setSelectedPinId(null);
+                    setOpenClusterId(null);
+                  }}
+                  onRemove={(id) => void handleRemovePin(id)}
+                  onEdit={onRequestEditPin}
+                />
+              )
+            )}
           </GoogleMap>
         )}
 
         {/* Map Top-Right Utility Controls */}
         {!mapsFailed && (
           <div className="absolute top-3 right-3 z-10 flex items-center gap-2">
+            {filteredPins.length >= 2 && (
+              <button
+                type="button"
+                aria-pressed={clusteringEnabled}
+                onClick={() => {
+                  setOpenClusterId(null);
+                  setClusteringEnabled((prev) => !prev);
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 border transition-colors font-mono text-[0.6rem] uppercase tracking-[0.12em] backdrop-blur-xs cursor-pointer ${
+                  clusteringEnabled
+                    ? 'bg-[#0c0c0e]/92 border-accent/70 text-accent hover:bg-accent hover:text-ink'
+                    : 'bg-[#0c0c0e]/90 border-ink-faint text-ink-dim hover:border-ink hover:text-ink'
+                }`}
+              >
+                <Layers size={11} aria-hidden="true" />
+                <span>{clusteringEnabled ? 'Clustering On' : 'Spread Pins'}</span>
+              </button>
+            )}
             <button
               type="button"
               onClick={handleResetWorldView}
@@ -643,12 +1144,26 @@ function FestivalMapInner({
               <span className="w-2.5 h-2.5 bg-ink rotate-45 inline-block" aria-hidden="true" />
               <span>Screening ({counts.screening})</span>
             </span>
+            {clusteringEnabled && activeClusterCount > 0 && (
+              <span className="inline-flex items-center gap-1.5 pl-2 border-l border-ink-faint text-ink/85 tabular-nums">
+                <Layers size={10} className="text-accent" aria-hidden="true" />
+                <span>
+                  {activeClusterCount} {activeClusterCount === 1 ? 'Cluster' : 'Clusters'}
+                </span>
+              </span>
+            )}
           </div>
 
           {isAdmin && pins.length === 0 && !addFormOpen && (
             <button
               type="button"
-              onClick={() => setAddFormOpen(true)}
+              onClick={() => {
+                if (embedded && onAddVenueClick) {
+                  onAddVenueClick();
+                } else {
+                  setAddFormOpen(true);
+                }
+              }}
               className="pointer-events-auto inline-flex items-center gap-1.5 px-3 py-1.5 bg-[#0c0c0e]/92 border border-accent/70 text-accent hover:bg-accent hover:text-ink transition-colors font-mono text-[0.6rem] uppercase tracking-[0.12em] backdrop-blur-xs cursor-pointer"
             >
               <Plus size={11} aria-hidden="true" />
@@ -1066,7 +1581,15 @@ function FestivalMapInner({
   );
 }
 
-export default function FestivalWorldMap({ projects }: FestivalWorldMapProps) {
+export default function FestivalWorldMap({
+  projects = [],
+  embedded = false,
+  externalProvider = false,
+  mapDomId = 'festival-world-map',
+  focusedPinId = null,
+  onRequestEditPin,
+  onAddVenueClick,
+}: FestivalWorldMapProps) {
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
   const [pins, setPins] = useState<StoredFestivalPin[]>([]);
   const [pinsLoading, setPinsLoading] = useState(true);
@@ -1117,6 +1640,49 @@ export default function FestivalWorldMap({ projects }: FestivalWorldMapProps) {
     };
   }, []);
 
+  const mapContent = apiKey ? (
+    externalProvider ? (
+      <FestivalMapInner
+        projects={projects}
+        pins={pins}
+        isAdmin={isAdmin}
+        pinsLoading={pinsLoading}
+        embedded={embedded}
+        mapDomId={mapDomId}
+        focusedPinId={focusedPinId}
+        onRequestEditPin={onRequestEditPin}
+        onAddVenueClick={onAddVenueClick}
+      />
+    ) : (
+      <APIProvider
+        apiKey={apiKey}
+        libraries={['places', 'marker']}
+        language="en"
+        region="US"
+      >
+        <FestivalMapInner
+          projects={projects}
+          pins={pins}
+          isAdmin={isAdmin}
+          pinsLoading={pinsLoading}
+          embedded={embedded}
+          mapDomId={mapDomId}
+          focusedPinId={focusedPinId}
+          onRequestEditPin={onRequestEditPin}
+          onAddVenueClick={onAddVenueClick}
+        />
+      </APIProvider>
+    )
+  ) : (
+    <div className="border border-ink-faint bg-[#121215] p-6 font-mono text-xs text-ink-dim">
+      Google Maps API key is not configured. Verified selections and releases are listed above.
+    </div>
+  );
+
+  if (embedded) {
+    return mapContent;
+  }
+
   return (
     <section
       id="festival-map"
@@ -1138,27 +1704,7 @@ export default function FestivalWorldMap({ projects }: FestivalWorldMapProps) {
       </div>
 
       {/* Interactive Google Map (Hidden in Print) */}
-      <div className="print:hidden">
-        {apiKey ? (
-          <APIProvider
-            apiKey={apiKey}
-            libraries={['places', 'marker']}
-            language="en"
-            region="US"
-          >
-            <FestivalMapInner
-              projects={projects}
-              pins={pins}
-              isAdmin={isAdmin}
-              pinsLoading={pinsLoading}
-            />
-          </APIProvider>
-        ) : (
-          <div className="border border-ink-faint bg-[#121215] p-6 font-mono text-xs text-ink-dim">
-            Google Maps API key is not configured. Verified selections and releases are listed above.
-          </div>
-        )}
-      </div>
+      <div className="print:hidden">{mapContent}</div>
 
       {/* Print-Friendly Screening Ledger */}
       <div className="hidden print:block">

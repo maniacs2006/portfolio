@@ -33,6 +33,7 @@ interface StudioBtsManagerProps {
   connectingDrive: boolean;
   onConnectDrive: () => Promise<void>;
   onDriveSessionExpired: () => void;
+  openNewNonce?: number;
 }
 
 interface BtsDraft {
@@ -89,6 +90,7 @@ export default function StudioBtsManager({
   connectingDrive,
   onConnectDrive,
   onDriveSessionExpired,
+  openNewNonce = 0,
 }: StudioBtsManagerProps) {
   const [photos, setPhotos] = useState<BtsPhotoItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -159,6 +161,23 @@ export default function StudioBtsManager({
       filmRef: defaultFilmRef,
     });
   };
+
+  useEffect(() => {
+    if (openNewNonce > 0) {
+      setError('');
+      setDriveNotice('');
+      setBrokenPreview(false);
+      setDraft({
+        isNew: true,
+        src: '',
+        title: '',
+        caption: '',
+        phase: 'Principal Photography',
+        year: new Date().getFullYear(),
+        filmRef: defaultFilmRef,
+      });
+    }
+  }, [openNewNonce, defaultFilmRef]);
 
   const openEditDraft = (photo: BtsPhotoItem) => {
     setError('');

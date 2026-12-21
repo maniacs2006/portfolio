@@ -50,11 +50,41 @@ export default function Contact() {
   return (
     <>
       <Helmet>
-        <title>Hussain Ahmad | Contact</title>
+        <title>Contact Hussain Ahmad – Directing &amp; Festival Inquiries</title>
         <meta
           name="description"
-          content="Get in touch with Hussain Ahmad for directing inquiries, script consultations, festival screenings, or press requests."
+          content="Reach Hussain Ahmad for narrative directing, editing collaborations, script notes, festival screenings, and press requests."
         />
+        <link
+          rel="canonical"
+          href={typeof window !== 'undefined' ? `${window.location.origin}/contact` : '/contact'}
+        />
+        <meta property="og:type" content="website" />
+        <meta property="og:title" content="Contact Hussain Ahmad – Directing & Festival Inquiries" />
+        <meta
+          property="og:description"
+          content="Available for narrative directing, script consultations, festival screenings, and press requests."
+        />
+        <meta
+          property="og:url"
+          content={typeof window !== 'undefined' ? `${window.location.origin}/contact` : '/contact'}
+        />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="Contact Hussain Ahmad – Directing & Festival Inquiries" />
+        <meta
+          name="twitter:description"
+          content="Available for narrative directing, script consultations, festival screenings, and press requests."
+        />
+        <script type="application/ld+json">
+          {JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'ContactPage',
+            name: 'Contact Hussain Ahmad',
+            url: typeof window !== 'undefined' ? `${window.location.origin}/contact` : '/contact',
+            description:
+              'Directing, script consultation, festival screening, and press inquiry desk.',
+          })}
+        </script>
       </Helmet>
 
       <div className="max-w-5xl py-12 md:py-16 min-h-[calc(100vh-80px)] snap-start">

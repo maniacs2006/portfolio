@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { Link, useParams } from 'react-router-dom';
+import { Link, useNavigate, useParams } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import {
   ArrowLeft,
+  ArrowRight,
   ArrowUpRight,
+  Bookmark,
   Clock,
   Calendar,
   FileText,
@@ -21,17 +23,27 @@ import {
   Scissors,
   Users,
   Headphones,
+  QrCode,
+  Printer,
 } from 'lucide-react';
 import { collection, onSnapshot, query, where } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from './lib/firebase';
 import { projects as baselineProjects, project } from './data/projects';
 import { extractdriveid } from './utils/helpers';
 import { buildFilmMeta, getProjectSlug, slugifyTitle } from './utils/seo';
+import { isPersonCredit, slugifyPersonName } from './utils/crew';
+import { useWatchlist } from './context/watchlist-context';
 import { BreakableTitle } from './components/breakable-title';
 import FestivalLaurels from './components/festival-laurels';
 import ProjectStats from './components/project-stats';
 import AmbientVisualizer from './components/ambient-visualizer';
 import CommentaryTrackBar from './components/commentary-track-bar';
+import QrCodeModal from './components/qr-code-modal';
+import FilmPressKitModal from './components/film-press-kit-modal';
+import {
+  recordFilmMetricEvent,
+  type FilmMetricsRecord,
+} from './utils/film-metrics';
 import { isEditableTarget, isInteractiveElement } from './utils/keyboard';
 import {
   AUTOPLAY_STORAGE_KEY,
@@ -63,6 +75,8 @@ interface YouTubeFeedResponse {
 
 export default function FilmDetail() {
   const { slug = '' } = useParams<{ slug: string }>();
+  const navigate = useNavigate();
+  const watchlist = useWatchlist();
   const [dbProjects, setDbProjects] = useState<project[] | null>(null);
   const [youtubeVideos, setYoutubeVideos] = useState<project[]>([]);
   const [activeTab, setActiveTab] = useState<DetailViewerTab>('video');
@@ -85,12 +99,20 @@ export default function FilmDetail() {
 
   const [shareFeedback, setShareFeedback] = useState<'idle' | 'shared' | 'copied'>('idle');
   const [copyFeedback, setCopyFeedback] = useState<'idle' | 'copied'>('idle');
+  const [qrOpen, setQrOpen] = useState(false);
+  const [pressKitOpen, setPressKitOpen] = useState(false);
+  const [filmMetrics, setFilmMetrics] = useState<FilmMetricsRecord | null>(null);
   const [webShareSupported, setWebShareSupported] = useState<boolean>(
     () => typeof navigator !== 'undefined' && typeof navigator.share === 'function'
   );
 
   const mediaIframeRef = useRef<HTMLIFrameElement>(null);
   const descScrollRef = useRef<HTMLDivElement>(null);
+  const headerRef = useRef<HTMLElement>(null);
+  const headerBgRef = useRef<HTMLDivElement>(null);
+  const headerFgRef = useRef<HTMLDivElement>(null);
+  const headerLineRef = useRef<HTMLDivElement>(null);
+  const [headerThumbError, setHeaderThumbError] = useState(false);
   const [readingProgress, setReadingProgress] = useState<number>(100);
 
   useEffect(() => {
@@ -166,6 +188,31 @@ export default function FilmDetail() {
     );
   }, [allProjects, slug]);
 
+  const orderedArchive = useMemo(() => {
+    return [...allProjects].sort(
+      (a, b) =>
+        b.year - a.year ||
+        new Date(b.dateAdded).getTime() - new Date(a.dateAdded).getTime()
+    );
+  }, [allProjects]);
+
+  const { prevFilm, nextFilm, currentOrderIndex } = useMemo(() => {
+    if (!film) {
+      return { prevFilm: null, nextFilm: null, currentOrderIndex: -1 };
+    }
+    const idx = orderedArchive.findIndex(
+      (item) => item.youtubevideoid === film.youtubevideoid && item.title === film.title
+    );
+    if (idx === -1) {
+      return { prevFilm: null, nextFilm: null, currentOrderIndex: -1 };
+    }
+    return {
+      prevFilm: idx > 0 ? orderedArchive[idx - 1] : null,
+      nextFilm: idx < orderedArchive.length - 1 ? orderedArchive[idx + 1] : null,
+      currentOrderIndex: idx,
+    };
+  }, [orderedArchive, film]);
+
   const credits = useMemo(() => filterValidCredits(film?.credits), [film?.credits]);
   const selections = Array.isArray(film?.selections) ? film.selections : [];
 
@@ -195,8 +242,95 @@ export default function FilmDetail() {
     setCopyFeedback('idle');
     setPlaybackRatio(0);
     setIsMuted(false);
+    setHeaderThumbError(false);
+    setPressKitOpen(false);
+    setFilmMetrics(null);
     setIsVideoPlaying(autoPlayEnabled);
   }, [slug, autoPlayEnabled]);
+
+  useEffect(() => {
+    if (!film) return;
+    let cancelled = false;
+    void recordFilmMetricEvent(film, 'view').then((updated) => {
+      if (!cancelled && updated) {
+        setFilmMetrics(updated);
+      }
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [film?.youtubevideoid, film?.title]);
+
+  useEffect(() => {
+    const headerEl = headerRef.current;
+    if (!headerEl || theaterMode) return;
+
+    const motionQuery =
+      typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+        ? window.matchMedia('(prefers-reduced-motion: reduce)')
+        : null;
+
+    const scrollContainer = headerEl.closest('main');
+    let rafId = 0;
+
+    const resetTransforms = () => {
+      if (headerBgRef.current) {
+        headerBgRef.current.style.transform = '';
+      }
+      if (headerFgRef.current) {
+        headerFgRef.current.style.transform = '';
+        headerFgRef.current.style.opacity = '';
+      }
+      if (headerLineRef.current) {
+        headerLineRef.current.style.transform = '';
+      }
+    };
+
+    const applyParallax = () => {
+      rafId = 0;
+      if (motionQuery?.matches) {
+        resetTransforms();
+        return;
+      }
+      const scrollTop = scrollContainer ? scrollContainer.scrollTop : window.scrollY;
+      const clampedScroll = Math.max(0, Math.min(scrollTop, 420));
+      const progress = clampedScroll / 420;
+
+      if (headerBgRef.current) {
+        const bgShiftY = clampedScroll * 0.24;
+        const bgScale = 1.05 + progress * 0.05;
+        headerBgRef.current.style.transform = `translate3d(0, ${bgShiftY.toFixed(1)}px, 0) scale(${bgScale.toFixed(3)})`;
+      }
+      if (headerFgRef.current) {
+        const fgShiftY = clampedScroll * -0.05;
+        const fgOpacity = Math.max(0.62, 1 - progress * 0.34);
+        headerFgRef.current.style.transform = `translate3d(0, ${fgShiftY.toFixed(1)}px, 0)`;
+        headerFgRef.current.style.opacity = fgOpacity.toFixed(3);
+      }
+      if (headerLineRef.current) {
+        headerLineRef.current.style.transform = `scaleX(${progress.toFixed(3)})`;
+      }
+    };
+
+    const scheduleUpdate = () => {
+      if (rafId) return;
+      rafId = window.requestAnimationFrame(applyParallax);
+    };
+
+    applyParallax();
+
+    const target: HTMLElement | Window = scrollContainer || window;
+    target.addEventListener('scroll', scheduleUpdate, { passive: true });
+    window.addEventListener('resize', scheduleUpdate, { passive: true });
+    motionQuery?.addEventListener('change', scheduleUpdate);
+
+    return () => {
+      if (rafId) window.cancelAnimationFrame(rafId);
+      target.removeEventListener('scroll', scheduleUpdate);
+      window.removeEventListener('resize', scheduleUpdate);
+      motionQuery?.removeEventListener('change', scheduleUpdate);
+    };
+  }, [slug, theaterMode, film?.youtubevideoid]);
 
   const toggleAutoPlay = useCallback(() => {
     setAutoPlayEnabled((prev) => {
@@ -313,12 +447,18 @@ export default function FilmDetail() {
       if (isEditableTarget(e.target)) return;
 
       const lower = e.key.toLowerCase();
-      if (e.key === 'ArrowRight') {
+      if (e.key === 'ArrowRight' && e.shiftKey) {
         e.preventDefault();
         cycleTab(1);
-      } else if (e.key === 'ArrowLeft') {
+      } else if (e.key === 'ArrowLeft' && e.shiftKey) {
         e.preventDefault();
         cycleTab(-1);
+      } else if (e.key === 'ArrowRight' && nextFilm) {
+        e.preventDefault();
+        navigate(`/films/${getProjectSlug(nextFilm)}`);
+      } else if (e.key === 'ArrowLeft' && prevFilm) {
+        e.preventDefault();
+        navigate(`/films/${getProjectSlug(prevFilm)}`);
       } else if (lower === 'a') {
         e.preventDefault();
         toggleAutoPlay();
@@ -361,6 +501,9 @@ export default function FilmDetail() {
     activeTab,
     isVideoPlaying,
     sendYouTubeCommand,
+    navigate,
+    prevFilm,
+    nextFilm,
   ]);
 
   const updateReadingProgress = useCallback(() => {
@@ -587,6 +730,23 @@ export default function FilmDetail() {
           <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
+              aria-pressed={watchlist.has(getProjectSlug(film))}
+              onClick={() => watchlist.toggle(getProjectSlug(film))}
+              className={`inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] border transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                watchlist.has(getProjectSlug(film))
+                  ? 'border-accent bg-accent/15 text-accent'
+                  : 'border-ink-faint text-ink-dim hover:text-ink hover:border-ink'
+              }`}
+            >
+              <Bookmark
+                size={12}
+                fill={watchlist.has(getProjectSlug(film)) ? 'currentColor' : 'none'}
+                aria-hidden="true"
+              />
+              <span>{watchlist.has(getProjectSlug(film)) ? 'Saved' : 'Save'}</span>
+            </button>
+            <button
+              type="button"
               role="switch"
               aria-checked={autoPlayEnabled}
               onClick={toggleAutoPlay}
@@ -671,45 +831,116 @@ export default function FilmDetail() {
           </div>
         </div>
 
-        {/* Film Header */}
-        <header className="space-y-4">
-          <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-ink-dim tabular-nums">
-            <span className="text-accent uppercase tracking-[0.16em]">
-              Release / {film.year}
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <Clock size={12} aria-hidden="true" />
-              <span>Watch Time ~{watchTime}</span>
-            </span>
-            <span aria-hidden="true">·</span>
-            <span className="inline-flex items-center gap-1.5">
-              <Calendar size={12} aria-hidden="true" />
-              <span>Added {formattedDateAdded}</span>
-            </span>
-            {descriptionReadTime && (
-              <>
-                <span aria-hidden="true">·</span>
-                <span className="inline-flex items-center gap-1.5">
-                  <BookOpen size={12} aria-hidden="true" />
-                  <span>{descriptionReadTime}</span>
-                </span>
-              </>
-            )}
-            {film.isDirectorsCut && (
-              <span
-                className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-accent/15 border border-accent text-accent font-mono text-[0.65rem] uppercase tracking-[0.14em] whitespace-nowrap shrink-0"
-                title="Director's Cut Edition"
+        {/* Film Header with Subtle Parallax Scroll Depth */}
+        <header
+          ref={headerRef}
+          className={`relative overflow-hidden border border-ink-faint bg-[#111114] ${
+            theaterMode ? 'px-5 py-5 md:px-7 md:py-6' : 'px-6 py-8 md:px-10 md:py-12'
+          }`}
+        >
+          {!theaterMode && (
+            <>
+              <div
+                ref={headerBgRef}
+                aria-hidden="true"
+                className="pointer-events-none absolute -inset-6 will-change-transform origin-center"
+                style={{ transform: 'translate3d(0, 0px, 0) scale(1.05)' }}
               >
-                <Scissors size={11} className="shrink-0" aria-hidden="true" />
-                <span>Director&apos;s Cut</span>
+                {!headerThumbError ? (
+                  <img
+                    src={`https://img.youtube.com/vi/${film.youtubevideoid}/maxresdefault.jpg`}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    decoding="async"
+                    onError={(e) => {
+                      const target = e.currentTarget;
+                      if (target.src.includes('maxresdefault.jpg')) {
+                        target.src = `https://img.youtube.com/vi/${film.youtubevideoid}/hqdefault.jpg`;
+                      } else {
+                        setHeaderThumbError(true);
+                      }
+                    }}
+                    className="w-full h-full object-cover opacity-32 blur-[1px]"
+                  />
+                ) : (
+                  <div className="w-full h-full bg-gradient-to-br from-[#1d1d22] via-[#121216] to-[#0c0c0e]" />
+                )}
+              </div>
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-r from-[#0c0c0e]/95 via-[#0c0c0e]/78 to-[#0c0c0e]/52"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#0c0c0e] via-transparent to-[#0c0c0e]/45"
+              />
+            </>
+          )}
+
+          <div
+            ref={headerFgRef}
+            className="relative z-10 space-y-4 will-change-transform"
+          >
+            <div className="flex flex-wrap items-center gap-3 font-mono text-xs text-ink-dim tabular-nums">
+              <span className="text-accent uppercase tracking-[0.16em]">
+                Release / {film.year}
               </span>
-            )}
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <Clock size={12} aria-hidden="true" />
+                <span>Watch Time ~{watchTime}</span>
+              </span>
+              <span aria-hidden="true">·</span>
+              <span className="inline-flex items-center gap-1.5">
+                <Calendar size={12} aria-hidden="true" />
+                <span>Added {formattedDateAdded}</span>
+              </span>
+              {descriptionReadTime && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <BookOpen size={12} aria-hidden="true" />
+                    <span>{descriptionReadTime}</span>
+                  </span>
+                </>
+              )}
+              {filmMetrics && filmMetrics.views > 0 && (
+                <>
+                  <span aria-hidden="true">·</span>
+                  <span className="tabular-nums">
+                    {filmMetrics.views.toLocaleString('en-US')}{' '}
+                    {filmMetrics.views === 1 ? 'view' : 'views'}
+                  </span>
+                </>
+              )}
+              {film.isDirectorsCut && (
+                <span
+                  className="inline-flex items-center gap-1.5 px-2.5 py-0.5 bg-accent/15 border border-accent text-accent font-mono text-[0.65rem] uppercase tracking-[0.14em] whitespace-nowrap shrink-0"
+                  title="Director's Cut Edition"
+                >
+                  <Scissors size={11} className="shrink-0" aria-hidden="true" />
+                  <span>Director&apos;s Cut</span>
+                </span>
+              )}
+            </div>
+
+            <h1 className="font-display text-[clamp(1.5rem,4.2vw,3.5rem)] leading-[0.95] tracking-[-0.04em] uppercase text-ink break-words [overflow-wrap:anywhere] max-w-full [text-wrap:balance]">
+              <BreakableTitle text={film.title} />
+            </h1>
           </div>
 
-          <h1 className="font-display text-[clamp(1.5rem,4.2vw,3.5rem)] leading-[0.95] tracking-[-0.04em] uppercase text-ink break-words [overflow-wrap:anywhere] max-w-full">
-            <BreakableTitle text={film.title} />
-          </h1>
+          {!theaterMode && (
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute bottom-0 left-0 right-0 h-[2px] bg-transparent z-20"
+            >
+              <div
+                ref={headerLineRef}
+                className="h-full bg-accent origin-left will-change-transform"
+                style={{ transform: 'scaleX(0)' }}
+              />
+            </div>
+          )}
         </header>
 
         {/* Full Cinema Viewer Card matching ProjectLightbox */}
@@ -835,6 +1066,31 @@ export default function FilmDetail() {
                       <span>{copyFeedback === 'copied' ? 'Copied' : 'Copy URL'}</span>
                     </button>
                   )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setPressKitOpen(true);
+                      void recordFilmMetricEvent(film, 'pressKitOpen').then((updated) => {
+                        if (updated) setFilmMetrics(updated);
+                      });
+                    }}
+                    aria-label={`Open printable one-sheet press kit for ${shortTitle}`}
+                    className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 font-mono text-[0.62rem] uppercase tracking-[0.1em] border border-accent/60 text-accent hover:bg-accent hover:text-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <Printer size={11} aria-hidden="true" />
+                    <span>Press Kit</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setQrOpen(true)}
+                    aria-label={`Show QR code for ${shortTitle}`}
+                    className="inline-flex items-center gap-1.5 min-h-[30px] px-2.5 py-1 font-mono text-[0.62rem] uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+                  >
+                    <QrCode size={11} aria-hidden="true" />
+                    <span>QR</span>
+                  </button>
                 </div>
               </div>
 
@@ -912,19 +1168,36 @@ export default function FilmDetail() {
                   </p>
                 ) : (
                   <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-ink-faint">
-                    {credits.map((credit, idx) => (
-                      <div
-                        key={`${credit.role}-${credit.name}-${idx}`}
-                        className="py-4 sm:pr-6 border-b border-ink-faint"
-                      >
-                        <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-1 tabular-nums">
-                          {String(idx + 1).padStart(2, '0')} · {credit.role}
-                        </span>
-                        <span className="font-sans text-sm md:text-base text-ink font-medium break-words">
-                          {credit.name}
-                        </span>
-                      </div>
-                    ))}
+                    {credits.map((credit, idx) => {
+                      const canLinkPerson = isPersonCredit(credit);
+                      return (
+                        <div
+                          key={`${credit.role}-${credit.name}-${idx}`}
+                          className="py-4 sm:pr-6 border-b border-ink-faint"
+                        >
+                          <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-1 tabular-nums">
+                            {String(idx + 1).padStart(2, '0')} · {credit.role}
+                          </span>
+                          {canLinkPerson ? (
+                            <Link
+                              to={`/crew?person=${encodeURIComponent(slugifyPersonName(credit.name))}`}
+                              className="group inline-flex items-center gap-1.5 font-sans text-sm md:text-base text-ink hover:text-accent transition-colors font-medium break-words"
+                            >
+                              <span>{credit.name}</span>
+                              <ArrowUpRight
+                                size={13}
+                                className="text-ink-dim/70 group-hover:text-accent transition-colors shrink-0"
+                                aria-hidden="true"
+                              />
+                            </Link>
+                          ) : (
+                            <span className="font-sans text-sm md:text-base text-ink font-medium break-words">
+                              {credit.name}
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })}
                   </div>
                 )}
               </div>
@@ -1126,19 +1399,36 @@ export default function FilmDetail() {
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 border-t border-ink-faint">
-                  {credits.map((credit, idx) => (
-                    <div
-                      key={`${credit.role}-${credit.name}-${idx}`}
-                      className="py-4 sm:pr-6 border-b border-ink-faint"
-                    >
-                      <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-1 tabular-nums">
-                        {String(idx + 1).padStart(2, '0')} · {credit.role}
-                      </span>
-                      <span className="font-sans text-sm md:text-base text-ink font-medium break-words">
-                        {credit.name}
-                      </span>
-                    </div>
-                  ))}
+                  {credits.map((credit, idx) => {
+                    const canLinkPerson = isPersonCredit(credit);
+                    return (
+                      <div
+                        key={`${credit.role}-${credit.name}-${idx}`}
+                        className="py-4 sm:pr-6 border-b border-ink-faint"
+                      >
+                        <span className="font-mono text-[0.65rem] uppercase tracking-[0.14em] text-ink-dim block mb-1 tabular-nums">
+                          {String(idx + 1).padStart(2, '0')} · {credit.role}
+                        </span>
+                        {canLinkPerson ? (
+                          <Link
+                            to={`/crew?person=${encodeURIComponent(slugifyPersonName(credit.name))}`}
+                            className="group inline-flex items-center gap-1.5 font-sans text-sm md:text-base text-ink hover:text-accent transition-colors font-medium break-words"
+                          >
+                            <span>{credit.name}</span>
+                            <ArrowUpRight
+                              size={13}
+                              className="text-ink-dim/70 group-hover:text-accent transition-colors shrink-0"
+                              aria-hidden="true"
+                            />
+                          </Link>
+                        ) : (
+                          <span className="font-sans text-sm md:text-base text-ink font-medium break-words">
+                            {credit.name}
+                          </span>
+                        )}
+                      </div>
+                    );
+                  })}
                 </div>
               )}
             </div>
@@ -1212,7 +1502,123 @@ export default function FilmDetail() {
               </div>
             </section>
           )}
+
+        {/* Previous / Next Film Navigation Bar */}
+        {(prevFilm || nextFilm) && (
+          <nav
+            aria-label="Previous and next films"
+            className="pt-8 border-t border-ink-faint"
+          >
+            <div className="grid grid-cols-1 md:grid-cols-[1fr_auto_1fr] gap-4 items-stretch">
+              {prevFilm ? (
+                <Link
+                  to={`/films/${getProjectSlug(prevFilm)}`}
+                  className="group bg-[#151518] border border-ink-faint hover:border-accent p-4 flex items-center gap-4 transition-colors min-w-0"
+                >
+                  <div className="w-20 aspect-video bg-[#0c0c0e] border border-ink-faint overflow-hidden shrink-0 hidden sm:block">
+                    <img
+                      src={`https://img.youtube.com/vi/${prevFilm.youtubevideoid}/hqdefault.jpg`}
+                      alt={`${prevFilm.title.split('|')[0].trim()} still`}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover opacity-75 group-hover:opacity-100 group-hover:scale-[1.04] transition-[opacity,transform] duration-300"
+                    />
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <span className="inline-flex items-center gap-1.5 font-mono text-[0.6rem] uppercase tracking-[0.14em] text-ink-dim group-hover:text-accent transition-colors">
+                      <ArrowLeft size={11} aria-hidden="true" />
+                      <span>Previous Film</span>
+                      <span className="hidden sm:inline text-ink-dim/60">· ←</span>
+                    </span>
+                    <p className="font-display text-sm sm:text-base uppercase tracking-tight text-ink truncate mt-1">
+                      {prevFilm.title.split('|')[0].trim()}
+                    </p>
+                    <span className="font-mono text-[0.58rem] uppercase tracking-[0.1em] text-ink-dim tabular-nums block mt-0.5">
+                      {prevFilm.year} · {prevFilm.duration || 'Short Film'}
+                    </span>
+                  </div>
+                </Link>
+              ) : (
+                <div className="hidden md:block" aria-hidden="true" />
+              )}
+
+              <Link
+                to="/"
+                className="flex md:flex-col items-center justify-center gap-1.5 px-5 py-3 border border-ink-faint bg-[#121215] hover:border-ink text-ink-dim hover:text-ink transition-colors font-mono text-[0.6rem] uppercase tracking-[0.14em] whitespace-nowrap"
+              >
+                <span className="tabular-nums text-accent">
+                  {currentOrderIndex >= 0
+                    ? `${String(currentOrderIndex + 1).padStart(2, '0')} / ${String(orderedArchive.length).padStart(2, '0')}`
+                    : 'Archive'}
+                </span>
+                <span>All Films</span>
+                <span className="hidden md:inline text-[0.52rem] text-ink-dim/70 tracking-[0.1em]">
+                  ← → Films · Shift+Arrows Tabs
+                </span>
+              </Link>
+
+              {nextFilm ? (
+                <Link
+                  to={`/films/${getProjectSlug(nextFilm)}`}
+                  className="group bg-[#151518] border border-ink-faint hover:border-accent p-4 flex items-center justify-end gap-4 text-right transition-colors min-w-0"
+                >
+                  <div className="min-w-0 flex-1">
+                    <span className="inline-flex items-center justify-end gap-1.5 font-mono text-[0.6rem] uppercase tracking-[0.14em] text-ink-dim group-hover:text-accent transition-colors">
+                      <span className="hidden sm:inline text-ink-dim/60">→ ·</span>
+                      <span>Next Film</span>
+                      <ArrowRight size={11} aria-hidden="true" />
+                    </span>
+                    <p className="font-display text-sm sm:text-base uppercase tracking-tight text-ink truncate mt-1">
+                      {nextFilm.title.split('|')[0].trim()}
+                    </p>
+                    <span className="font-mono text-[0.58rem] uppercase tracking-[0.1em] text-ink-dim tabular-nums block mt-0.5">
+                      {nextFilm.year} · {nextFilm.duration || 'Short Film'}
+                    </span>
+                  </div>
+                  <div className="w-20 aspect-video bg-[#0c0c0e] border border-ink-faint overflow-hidden shrink-0 hidden sm:block">
+                    <img
+                      src={`https://img.youtube.com/vi/${nextFilm.youtubevideoid}/hqdefault.jpg`}
+                      alt={`${nextFilm.title.split('|')[0].trim()} still`}
+                      referrerPolicy="no-referrer"
+                      loading="lazy"
+                      decoding="async"
+                      className="w-full h-full object-cover opacity-75 group-hover:opacity-100 group-hover:scale-[1.04] transition-[opacity,transform] duration-300"
+                    />
+                  </div>
+                </Link>
+              ) : (
+                <div className="hidden md:block" aria-hidden="true" />
+              )}
+            </div>
+          </nav>
+        )}
       </article>
+
+      <QrCodeModal
+        isOpen={qrOpen}
+        url={shareUrl}
+        title={shortTitle}
+        subtitle={`Scan to open ${shortTitle} (${film.year}) directly.`}
+        downloadName={getProjectSlug(film)}
+        onClose={() => setQrOpen(false)}
+      />
+
+      <FilmPressKitModal
+        isOpen={pressKitOpen}
+        film={film}
+        credits={credits}
+        shareUrl={shareUrl}
+        watchTime={watchTime}
+        formattedDateAdded={formattedDateAdded}
+        metrics={filmMetrics}
+        onClose={() => setPressKitOpen(false)}
+        onDownloaded={() => {
+          void recordFilmMetricEvent(film, 'pressKitDownload').then((updated) => {
+            if (updated) setFilmMetrics(updated);
+          });
+        }}
+      />
     </>
   );
 }

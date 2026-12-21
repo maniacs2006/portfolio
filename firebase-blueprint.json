@@ -349,6 +349,294 @@
         "createdAt",
         "updatedAt"
       ]
+    },
+    "UpcomingSlateItem": {
+      "title": "UpcomingSlateItem",
+      "description": "Work-in-progress film project displayed in the Upcoming Slate section on the homepage.",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Working title of the upcoming project.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "logline": {
+          "type": "string",
+          "description": "Concise premise or production update.",
+          "minLength": 1,
+          "maxLength": 600
+        },
+        "stage": {
+          "type": "string",
+          "description": "Current production stage.",
+          "enum": ["development", "pre-production", "production", "post-production", "festival-run"]
+        },
+        "targetWindow": {
+          "type": "string",
+          "description": "Expected shoot or release window (e.g. Q4 2026).",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "format": {
+          "type": "string",
+          "description": "Planned format and runtime note.",
+          "maxLength": 80
+        },
+        "order": {
+          "type": "number",
+          "description": "Manual display ordering integer (0..999)."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "title",
+        "logline",
+        "stage",
+        "targetWindow",
+        "format",
+        "order",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "Screener": {
+      "title": "Screener",
+      "description": "Admin-only private festival screener record storing metadata and hashed accessKey (never plaintext passcode).",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "description": "Unguessable share token used in /screener/:token URL.",
+          "minLength": 12,
+          "maxLength": 64,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Screener cut title.",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "recipient": {
+          "type": "string",
+          "description": "Festival, programmer, or collaborator name.",
+          "maxLength": 160
+        },
+        "filmRef": {
+          "type": "string",
+          "description": "Associated portfolio film title.",
+          "maxLength": 160
+        },
+        "videoUrl": {
+          "type": "string",
+          "description": "Private YouTube, Vimeo, Google Drive, or direct video URL.",
+          "minLength": 8,
+          "maxLength": 1000,
+          "pattern": "^https?://.+"
+        },
+        "runtime": {
+          "type": "string",
+          "description": "Optional runtime label (e.g. 11 min 20s).",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "description": "Optional programmer or director viewing note.",
+          "maxLength": 1200
+        },
+        "watermarkText": {
+          "type": "string",
+          "description": "Optional subtle overlay watermark shown over the screener player.",
+          "maxLength": 120
+        },
+        "expiresAt": {
+          "type": "string",
+          "description": "Optional ISO expiration date (YYYY-MM-DD) or empty string.",
+          "maxLength": 10
+        },
+        "active": {
+          "type": "boolean",
+          "description": "Whether the screener link is currently active."
+        },
+        "accessKey": {
+          "type": "string",
+          "description": "Composite lookup key token + SHA-256 hash digest of passcode.",
+          "minLength": 20,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server creation timestamp."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server last-modified timestamp."
+        }
+      },
+      "required": [
+        "token",
+        "title",
+        "recipient",
+        "filmRef",
+        "videoUrl",
+        "runtime",
+        "notes",
+        "watermarkText",
+        "expiresAt",
+        "active",
+        "accessKey",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "ScreenerMeta": {
+      "title": "ScreenerMeta",
+      "description": "Non-sensitive lock-screen metadata readable by exact share token only (no listing, no video URL).",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "recipient": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "active": {
+          "type": "boolean"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["title", "recipient", "expiresAt", "active", "updatedAt"]
+    },
+    "ScreenerPayload": {
+      "title": "ScreenerPayload",
+      "description": "Passcode-gated screener video payload readable only by knowing the composite SHA-256 accessKey (no listing).",
+      "type": "object",
+      "properties": {
+        "token": {
+          "type": "string",
+          "minLength": 12,
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "recipient": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "filmRef": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "videoUrl": {
+          "type": "string",
+          "minLength": 8,
+          "maxLength": 1000,
+          "pattern": "^https?://.+"
+        },
+        "runtime": {
+          "type": "string",
+          "maxLength": 40
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1200
+        },
+        "watermarkText": {
+          "type": "string",
+          "maxLength": 120
+        },
+        "expiresAt": {
+          "type": "string",
+          "maxLength": 10
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "token",
+        "title",
+        "recipient",
+        "filmRef",
+        "videoUrl",
+        "runtime",
+        "notes",
+        "watermarkText",
+        "expiresAt",
+        "updatedAt"
+      ]
+    },
+    "FilmMetric": {
+      "title": "FilmMetric",
+      "description": "Lightweight per-film public interaction counters (page views, press kit opens, and press kit HTML downloads) with no PII.",
+      "type": "object",
+      "properties": {
+        "filmId": {
+          "type": "string",
+          "description": "Sanitized film identifier matching the document ID.",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_-]+$"
+        },
+        "title": {
+          "type": "string",
+          "description": "Display short title of the film.",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "views": {
+          "type": "number",
+          "description": "Total film detail page view count."
+        },
+        "pressKitOpens": {
+          "type": "number",
+          "description": "Total printable one-sheet press kit modal opens."
+        },
+        "pressKitDownloads": {
+          "type": "number",
+          "description": "Total downloadable HTML press kit exports."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp of the last recorded event."
+        }
+      },
+      "required": [
+        "filmId",
+        "title",
+        "views",
+        "pressKitOpens",
+        "pressKitDownloads",
+        "updatedAt"
+      ]
     }
   },
   "firestore": {
@@ -375,6 +663,26 @@
     "/btsPhotos/{photoId}": {
       "schema": { "$ref": "#/entities/BtsPhoto" },
       "description": "Public behind-the-scenes gallery stills readable by all visitors; manageable only by the verified filmmaker."
+    },
+    "/upcomingSlate/{itemId}": {
+      "schema": { "$ref": "#/entities/UpcomingSlateItem" },
+      "description": "Public works-in-progress slate readable by all visitors; manageable only by the verified filmmaker."
+    },
+    "/screeners/{screenerId}": {
+      "schema": { "$ref": "#/entities/Screener" },
+      "description": "Admin-only private festival screener records (never readable or listable by visitors)."
+    },
+    "/screenerMeta/{token}": {
+      "schema": { "$ref": "#/entities/ScreenerMeta" },
+      "description": "Public get-by-exact-token non-sensitive lock-screen info; listing denied; admin write only."
+    },
+    "/screenerPayloads/{accessKey}": {
+      "schema": { "$ref": "#/entities/ScreenerPayload" },
+      "description": "Passcode-gated screener playback payload readable only by exact hashed accessKey; listing denied; admin write only."
+    },
+    "/filmMetrics/{metricId}": {
+      "schema": { "$ref": "#/entities/FilmMetric" },
+      "description": "Lightweight non-PII per-film counters readable by film ID, listable by admin, and publicly incrementable by +1 per event."
     }
   }
 }

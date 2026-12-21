@@ -20,6 +20,7 @@ import {
   CheckCircle2,
   Edit3,
   Globe,
+  LocateFixed,
   MapPin,
   Plus,
   Search,
@@ -27,6 +28,7 @@ import {
   X,
 } from 'lucide-react';
 import { db, handleFirestoreError, OperationType } from '../lib/firebase';
+import FestivalWorldMap from './festival-world-map';
 
 type ScreeningCategory = 'award' | 'selection' | 'screening';
 
@@ -62,6 +64,7 @@ interface PlacePredictionItem {
 
 interface StudioFestivalsManagerProps {
   filmTitles: string[];
+  openNewNonce?: number;
 }
 
 const CATEGORY_META: Record<
@@ -249,6 +252,7 @@ function PlacesSearchField({
 
 export default function StudioFestivalsManager({
   filmTitles,
+  openNewNonce = 0,
 }: StudioFestivalsManagerProps) {
   const apiKey = import.meta.env.VITE_GOOGLE_MAPS_API_KEY || '';
   const [pins, setPins] = useState<FestivalRecord[]>([]);
@@ -262,6 +266,8 @@ export default function StudioFestivalsManager({
     text: string;
   } | null>(null);
   const [confirmDeleteId, setConfirmDeleteId] = useState<string | null>(null);
+  const [focusedPinId, setFocusedPinId] = useState<string | null>(null);
+  const mapContainerRef = useRef<HTMLDivElement>(null);
 
   const defaultFilmTitle = filmTitles[0] || 'CROOKED_PLACES!';
 
@@ -315,6 +321,22 @@ export default function StudioFestivalsManager({
       year: new Date().getFullYear(),
     });
   };
+
+  useEffect(() => {
+    if (openNewNonce > 0) {
+      setError('');
+      setDraft({
+        isNew: true,
+        placeId: '',
+        festivalName: '',
+        locationLabel: '',
+        filmTitle: defaultFilmTitle,
+        category: 'selection',
+        awardNote: '',
+        year: new Date().getFullYear(),
+      });
+    }
+  }, [openNewNonce, defaultFilmTitle]);
 
   const openEditDraft = (pin: FestivalRecord) => {
     setError('');
@@ -440,66 +462,21 @@ export default function StudioFestivalsManager({
 
   const visiblePins = filter === 'all' ? pins : pins.filter((p) => p.category === filter);
 
-  return (
-    <div className="space-y-6">
-      {/* Header Banner */}
-      <div className="bg-[#151518] border border-ink-faint p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
-        <div>
-          <h2 className="font-display text-lg uppercase text-ink mb-1">
-            Festival Screenings &amp; Award Pins
-          </h2>
-          <p className="font-mono text-xs text-ink-dim leading-relaxed max-w-xl">
-            Manage pinned venues, official selections, and awards. Every entry syncs live with the About world map and the homepage laurels marquee.
-          </p>
-        </div>
+  const handleFocusPinOnMap = (pinId: string) => {
+    setFocusedPinId(pinId);
+    mapContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  };
 
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <Link
-            to="/about#festival-map"
-            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors whitespace-nowrap"
-          >
-            <span>View World Map</span>
-            <ArrowUpRight size={13} aria-hidden="true" />
-          </Link>
-          <button
-            type="button"
-            onClick={openNewDraft}
-            className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] bg-ink text-bg hover:bg-accent hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
-          >
-            <Plus size={14} aria-hidden="true" />
-            <span>Add Festival Pin</span>
-          </button>
-        </div>
-      </div>
+  const handleRequestEditFromMap = (pinId: string) => {
+    const target = pins.find((p) => p.id === pinId);
+    if (target) {
+      openEditDraft(target);
+      mapContainerRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }
+  };
 
-      {statusNote && (
-        <div
-          role={statusNote.type === 'error' ? 'alert' : 'status'}
-          className={`flex items-center justify-between gap-3 p-4 bg-[#151518] border font-mono text-xs ${
-            statusNote.type === 'error'
-              ? 'border-accent/60 text-accent'
-              : 'border-ink/30 text-ink'
-          }`}
-        >
-          <div className="flex items-center gap-2.5">
-            {statusNote.type === 'error' ? (
-              <AlertCircle size={15} className="shrink-0" aria-hidden="true" />
-            ) : (
-              <CheckCircle2 size={15} className="shrink-0" aria-hidden="true" />
-            )}
-            <span>{statusNote.text}</span>
-          </div>
-          <button
-            type="button"
-            onClick={() => setStatusNote(null)}
-            className="text-ink-dim hover:text-ink p-1 cursor-pointer"
-            aria-label="Dismiss status message"
-          >
-            <X size={14} aria-hidden="true" />
-          </button>
-        </div>
-      )}
-
+  const formAndMapContent = (
+    <>
       {/* Inline Add / Edit Form */}
       {draft && (
         <form
@@ -536,28 +513,21 @@ export default function StudioFestivalsManager({
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
             <div className="space-y-4">
               {apiKey ? (
-                <APIProvider
-                  apiKey={apiKey}
-                  libraries={['places']}
-                  language="en"
-                  region="US"
-                >
-                  <PlacesSearchField
-                    initialLabel={draft.locationLabel}
-                    onSelectPlace={({ placeId, name, address }) => {
-                      setDraft((prev) =>
-                        prev
-                          ? {
-                              ...prev,
-                              placeId,
-                              locationLabel: address,
-                              festivalName: prev.festivalName.trim() ? prev.festivalName : name,
-                            }
-                          : prev
-                      );
-                    }}
-                  />
-                </APIProvider>
+                <PlacesSearchField
+                  initialLabel={draft.locationLabel}
+                  onSelectPlace={({ placeId, name, address }) => {
+                    setDraft((prev) =>
+                      prev
+                        ? {
+                            ...prev,
+                            placeId,
+                            locationLabel: address,
+                            festivalName: prev.festivalName.trim() ? prev.festivalName : name,
+                          }
+                        : prev
+                    );
+                  }}
+                />
               ) : (
                 <div className="space-y-3">
                   <div>
@@ -738,6 +708,101 @@ export default function StudioFestivalsManager({
         </form>
       )}
 
+      {/* Live Interactive Studio World Map with Pulsing Markers & Clustering */}
+      <div ref={mapContainerRef} className="space-y-2.5">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span className="font-mono text-[0.62rem] uppercase tracking-[0.14em] text-ink-dim">
+            Interactive Screening Map · Live Sync
+          </span>
+          <span className="font-mono text-[0.58rem] uppercase tracking-[0.1em] text-ink-dim/80">
+            Click a cluster to zoom or inspect screenings
+          </span>
+        </div>
+        <FestivalWorldMap
+          embedded
+          externalProvider={Boolean(apiKey)}
+          mapDomId="studio-festival-world-map"
+          focusedPinId={focusedPinId}
+          onRequestEditPin={handleRequestEditFromMap}
+          onAddVenueClick={openNewDraft}
+        />
+      </div>
+    </>
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Header Banner */}
+      <div className="bg-[#151518] border border-ink-faint p-6 flex flex-col md:flex-row md:items-center justify-between gap-4">
+        <div>
+          <h2 className="font-display text-lg uppercase text-ink mb-1">
+            Festival Screenings &amp; Award Pins
+          </h2>
+          <p className="font-mono text-xs text-ink-dim leading-relaxed max-w-xl">
+            Manage pinned venues, official selections, and awards. Every entry syncs live with the About world map and the homepage laurels marquee.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <Link
+            to="/about#festival-map"
+            className="inline-flex items-center gap-1.5 min-h-[42px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors whitespace-nowrap"
+          >
+            <span>View World Map</span>
+            <ArrowUpRight size={13} aria-hidden="true" />
+          </Link>
+          <button
+            type="button"
+            onClick={openNewDraft}
+            className="inline-flex items-center gap-2 min-h-[42px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] bg-ink text-bg hover:bg-accent hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+          >
+            <Plus size={14} aria-hidden="true" />
+            <span>Add Festival Pin</span>
+          </button>
+        </div>
+      </div>
+
+      {statusNote && (
+        <div
+          role={statusNote.type === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-3 p-4 bg-[#151518] border font-mono text-xs ${
+            statusNote.type === 'error'
+              ? 'border-accent/60 text-accent'
+              : 'border-ink/30 text-ink'
+          }`}
+        >
+          <div className="flex items-center gap-2.5">
+            {statusNote.type === 'error' ? (
+              <AlertCircle size={15} className="shrink-0" aria-hidden="true" />
+            ) : (
+              <CheckCircle2 size={15} className="shrink-0" aria-hidden="true" />
+            )}
+            <span>{statusNote.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setStatusNote(null)}
+            className="text-ink-dim hover:text-ink p-1 cursor-pointer"
+            aria-label="Dismiss status message"
+          >
+            <X size={14} aria-hidden="true" />
+          </button>
+        </div>
+      )}
+
+      {apiKey ? (
+        <APIProvider
+          apiKey={apiKey}
+          libraries={['places', 'marker']}
+          language="en"
+          region="US"
+        >
+          {formAndMapContent}
+        </APIProvider>
+      ) : (
+        formAndMapContent
+      )}
+
       {/* Filter Strip */}
       <div className="flex flex-wrap items-center gap-2">
         {(['all', 'award', 'selection', 'screening'] as const).map((key) => (
@@ -808,6 +873,14 @@ export default function StudioFestivalsManager({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => handleFocusPinOnMap(pin.id)}
+                    className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-xs uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-accent hover:border-accent transition-colors cursor-pointer"
+                  >
+                    <LocateFixed size={12} aria-hidden="true" />
+                    <span>Locate</span>
+                  </button>
                   <button
                     type="button"
                     onClick={() => openEditDraft(pin)}

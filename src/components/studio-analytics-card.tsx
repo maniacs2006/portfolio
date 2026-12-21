@@ -1,6 +1,7 @@
 import { useState, useEffect, useCallback, useMemo } from 'react';
 import { RefreshCw, ExternalLink, AlertCircle, Scissors } from 'lucide-react';
 import type { project } from '../data/projects';
+import { getFilmMetricId, type FilmMetricsRecord } from '../utils/film-metrics';
 
 type SortMetric = 'views' | 'likes' | 'comments' | 'engagement';
 
@@ -41,6 +42,12 @@ interface StudioAnalyticsCardProps {
   messagesCount: number;
   unreadMessagesCount: number;
   dispatchSubscribersCount: number;
+  festivalPinsCount?: number;
+  festivalAwardsCount?: number;
+  btsPhotosCount?: number;
+  slateCount?: number;
+  filmMetrics?: FilmMetricsRecord[];
+  onRefreshMetrics?: () => Promise<void> | void;
 }
 
 const MAX_FETCHED_VIDEOS = 12;
@@ -63,6 +70,12 @@ export default function StudioAnalyticsCard({
   messagesCount,
   unreadMessagesCount,
   dispatchSubscribersCount,
+  festivalPinsCount = 0,
+  festivalAwardsCount = 0,
+  btsPhotosCount = 0,
+  slateCount = 0,
+  filmMetrics = [],
+  onRefreshMetrics,
 }: StudioAnalyticsCardProps) {
   const [sortMetric, setSortMetric] = useState<SortMetric>('views');
   const [statsByVideoId, setStatsByVideoId] = useState<Record<string, YouTubeStatsApiPayload | null>>({});
@@ -241,6 +254,31 @@ export default function StudioAnalyticsCard({
     };
   }, [rows]);
 
+  const metricsByFilmId = useMemo(() => {
+    const map = new Map<string, FilmMetricsRecord>();
+    for (const entry of filmMetrics) {
+      map.set(entry.filmId, entry);
+    }
+    return map;
+  }, [filmMetrics]);
+
+  const trackedTotals = useMemo(() => {
+    let pageViews = 0;
+    let pressKitOpens = 0;
+    let pressKitDownloads = 0;
+    for (const entry of filmMetrics) {
+      pageViews += entry.views;
+      pressKitOpens += entry.pressKitOpens;
+      pressKitDownloads += entry.pressKitDownloads;
+    }
+    return {
+      pageViews,
+      pressKitOpens,
+      pressKitDownloads,
+      filmsTracked: filmMetrics.length,
+    };
+  }, [filmMetrics]);
+
   const maxBarValue = useMemo(() => {
     let max = 0;
     for (const row of sortedRows) {
@@ -304,7 +342,10 @@ export default function StudioAnalyticsCard({
           )}
           <button
             type="button"
-            onClick={() => void loadLiveStats(true)}
+            onClick={() => {
+              void loadLiveStats(true);
+              void onRefreshMetrics?.();
+            }}
             disabled={loading}
             className="inline-flex items-center gap-1.5 min-h-[36px] px-3.5 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.12em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors cursor-pointer whitespace-nowrap shrink-0 disabled:opacity-50 focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ink"
             aria-label="Refresh live YouTube and Firestore stats"
@@ -385,6 +426,97 @@ export default function StudioAnalyticsCard({
               <span className="text-accent"> ({unreadMessagesCount} unread)</span>
             ) : null}
           </div>
+        </div>
+      </div>
+
+      {/* 3-Column Cloud Portfolio Assets Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 border-b border-ink-faint divide-y sm:divide-y-0 sm:divide-x divide-ink-faint bg-[#121215]">
+        <div className="px-6 py-4 flex items-baseline justify-between gap-4">
+          <div className="min-w-0">
+            <span className="font-mono text-[0.62rem] uppercase tracking-[0.14em] text-ink-dim block">
+              Festival Pins
+            </span>
+            <span className="font-mono text-[0.65rem] text-ink-dim tabular-nums">
+              {festivalAwardsCount} {festivalAwardsCount === 1 ? 'award' : 'awards'} pinned
+            </span>
+          </div>
+          <span className="font-display text-2xl text-ink tabular-nums tracking-tight">
+            {festivalPinsCount}
+          </span>
+        </div>
+
+        <div className="px-6 py-4 flex items-baseline justify-between gap-4">
+          <div className="min-w-0">
+            <span className="font-mono text-[0.62rem] uppercase tracking-[0.14em] text-ink-dim block">
+              BTS Gallery Stills
+            </span>
+            <span className="font-mono text-[0.65rem] text-ink-dim">
+              About &amp; press kit synced
+            </span>
+          </div>
+          <span className="font-display text-2xl text-ink tabular-nums tracking-tight">
+            {btsPhotosCount}
+          </span>
+        </div>
+
+        <div className="px-6 py-4 flex items-baseline justify-between gap-4">
+          <div className="min-w-0">
+            <span className="font-mono text-[0.62rem] uppercase tracking-[0.14em] text-ink-dim block">
+              Upcoming Slate
+            </span>
+            <span className="font-mono text-[0.65rem] text-ink-dim">
+              Works in progress live
+            </span>
+          </div>
+          <span className="font-display text-2xl text-ink tabular-nums tracking-tight">
+            {slateCount}
+          </span>
+        </div>
+      </div>
+
+      {/* 3-Column Live Tracked Portfolio Activity Strip */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 border-b border-ink-faint divide-y sm:divide-y-0 sm:divide-x divide-ink-faint bg-[#0f0f12]">
+        <div className="px-6 py-4 flex items-baseline justify-between gap-4">
+          <div className="min-w-0">
+            <span className="font-mono text-[0.62rem] uppercase tracking-[0.14em] text-accent block">
+              Site Film Views
+            </span>
+            <span className="font-mono text-[0.65rem] text-ink-dim tabular-nums">
+              {trackedTotals.filmsTracked}{' '}
+              {trackedTotals.filmsTracked === 1 ? 'film' : 'films'} tracked live
+            </span>
+          </div>
+          <span className="font-display text-2xl text-ink tabular-nums tracking-tight">
+            {formatNumber(trackedTotals.pageViews)}
+          </span>
+        </div>
+
+        <div className="px-6 py-4 flex items-baseline justify-between gap-4">
+          <div className="min-w-0">
+            <span className="font-mono text-[0.62rem] uppercase tracking-[0.14em] text-ink-dim block">
+              Press Kit Views
+            </span>
+            <span className="font-mono text-[0.65rem] text-ink-dim">
+              One-sheet EPK opens
+            </span>
+          </div>
+          <span className="font-display text-2xl text-ink tabular-nums tracking-tight">
+            {formatNumber(trackedTotals.pressKitOpens)}
+          </span>
+        </div>
+
+        <div className="px-6 py-4 flex items-baseline justify-between gap-4">
+          <div className="min-w-0">
+            <span className="font-mono text-[0.62rem] uppercase tracking-[0.14em] text-ink-dim block">
+              Press Kit Exports
+            </span>
+            <span className="font-mono text-[0.65rem] text-ink-dim">
+              HTML one-sheet downloads
+            </span>
+          </div>
+          <span className="font-display text-2xl text-ink tabular-nums tracking-tight">
+            {formatNumber(trackedTotals.pressKitDownloads)}
+          </span>
         </div>
       </div>
 
@@ -513,13 +645,17 @@ export default function StudioAnalyticsCard({
                 <th className="px-4 py-3 font-normal text-right">Year</th>
                 <th className="px-4 py-3 font-normal text-right">Length</th>
                 <th className="px-4 py-3 font-normal text-right">Views</th>
+                <th className="px-4 py-3 font-normal text-right">Site</th>
+                <th className="px-4 py-3 font-normal text-right">EPK</th>
                 <th className="px-4 py-3 font-normal text-right">Likes</th>
                 <th className="px-4 py-3 font-normal text-right">Comments</th>
                 <th className="px-6 py-3 font-normal text-right">Engagement</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-ink-faint/60">
-              {sortedRows.map((row) => (
+              {sortedRows.map((row) => {
+                const tracked = metricsByFilmId.get(getFilmMetricId(row));
+                return (
                 <tr key={row.id} className="hover:bg-[#19191d] transition-colors">
                   <td className="px-6 py-3 text-ink max-w-[260px] truncate" title={row.title}>
                     {row.shortTitle}
@@ -536,6 +672,14 @@ export default function StudioAnalyticsCard({
                   <td className="px-4 py-3 text-right text-ink tabular-nums">
                     {formatNumber(row.viewCount)}
                   </td>
+                  <td className="px-4 py-3 text-right text-accent tabular-nums">
+                    {tracked ? formatNumber(tracked.views) : '—'}
+                  </td>
+                  <td className="px-4 py-3 text-right text-ink-dim tabular-nums">
+                    {tracked
+                      ? `${tracked.pressKitOpens}/${tracked.pressKitDownloads}`
+                      : '—'}
+                  </td>
                   <td className="px-4 py-3 text-right text-ink-dim tabular-nums">
                     {formatNumber(row.likeCount)}
                   </td>
@@ -546,7 +690,8 @@ export default function StudioAnalyticsCard({
                     {row.engagementRatePct !== null ? `${row.engagementRatePct}%` : '—'}
                   </td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
         </div>

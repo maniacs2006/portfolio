@@ -6,6 +6,7 @@
 import { lazy, Suspense, useEffect, useState } from 'react';
 import { BrowserRouter as Router, Routes, Route } from 'react-router-dom';
 import { HelmetProvider } from 'react-helmet-async';
+import { WatchlistProvider } from './context/watchlist-context';
 import Layout from './layout';
 import Page from './page';
 
@@ -13,6 +14,9 @@ const About = lazy(() => import('./about'));
 const Contact = lazy(() => import('./contact'));
 const Studio = lazy(() => import('./studio'));
 const FilmDetail = lazy(() => import('./film-detail'));
+const ScreenerRoom = lazy(() => import('./screener'));
+const CrewDirectory = lazy(() => import('./crew'));
+const ScreeningQueuePage = lazy(() => import('./queue'));
 const NotFound = lazy(() => import('./not-found'));
 
 function RouteFallback() {
@@ -50,21 +54,26 @@ export default function App() {
           </span>
         </div>
       )}
-      <Router>
-        <Layout>
-          <Suspense fallback={<RouteFallback />}>
-            <Routes>
-              <Route path="/" element={<Page />} />
-              <Route path="/films/:slug" element={<FilmDetail />} />
-              <Route path="/about" element={<About />} />
-              <Route path="/contact" element={<Contact />} />
-              <Route path="/studio" element={<Studio />} />
-              <Route path="/studio-dashboard" element={<Studio />} />
-              <Route path="*" element={<NotFound />} />
-            </Routes>
-          </Suspense>
-        </Layout>
-      </Router>
+      <WatchlistProvider>
+        <Router>
+          <Layout>
+            <Suspense fallback={<RouteFallback />}>
+              <Routes>
+                <Route path="/" element={<Page />} />
+                <Route path="/films/:slug" element={<FilmDetail />} />
+                <Route path="/screener/:token" element={<ScreenerRoom />} />
+                <Route path="/about" element={<About />} />
+                <Route path="/crew" element={<CrewDirectory />} />
+                <Route path="/queue" element={<ScreeningQueuePage />} />
+                <Route path="/contact" element={<Contact />} />
+                <Route path="/studio" element={<Studio />} />
+                <Route path="/studio-dashboard" element={<Studio />} />
+                <Route path="*" element={<NotFound />} />
+              </Routes>
+            </Suspense>
+          </Layout>
+        </Router>
+      </WatchlistProvider>
     </HelmetProvider>
   );
 }

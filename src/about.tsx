@@ -258,11 +258,44 @@ export default function About() {
   return (
     <>
       <Helmet>
-        <title>Hussain Ahmad | About &amp; Press Kit</title>
+        <title>Hussain Ahmad – About, Bio &amp; Festival Press Kit</title>
         <meta
           name="description"
-          content="Biography, printable press kit, festival selections, production gear, and directing expertise of Hussain Ahmad."
+          content="Read the directing biography, festival screenings, production gear list, behind-the-scenes gallery, and printable press kit for Hussain Ahmad."
         />
+        <link
+          rel="canonical"
+          href={typeof window !== 'undefined' ? `${window.location.origin}/about` : '/about'}
+        />
+        <meta property="og:type" content="profile" />
+        <meta property="og:title" content="Hussain Ahmad – About, Bio & Festival Press Kit" />
+        <meta
+          property="og:description"
+          content="Directing biography, festival screenings, production gear, and downloadable press kit for independent filmmaker Hussain Ahmad."
+        />
+        <meta
+          property="og:url"
+          content={typeof window !== 'undefined' ? `${window.location.origin}/about` : '/about'}
+        />
+        <meta name="twitter:card" content="summary_large_image" />
+        <meta name="twitter:title" content="Hussain Ahmad – About, Bio & Festival Press Kit" />
+        <meta
+          name="twitter:description"
+          content="Directing biography, festival screenings, production gear, and downloadable press kit for independent filmmaker Hussain Ahmad."
+        />
+        <script type="application/ld+json">
+          {JSON.stringify({
+            '@context': 'https://schema.org',
+            '@type': 'ProfilePage',
+            url: typeof window !== 'undefined' ? `${window.location.origin}/about` : '/about',
+            mainEntity: {
+              '@type': 'Person',
+              name: 'Hussain Ahmad',
+              jobTitle: 'Writer, Director & Editor',
+              description: SHORT_PRESS_BIO,
+            },
+          })}
+        </script>
       </Helmet>
 
       <article

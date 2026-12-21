@@ -1,4 +1,5 @@
 import { useState, useEffect, FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { Helmet } from 'react-helmet-async';
 import {
   onAuthStateChanged,
@@ -8,6 +9,7 @@ import {
 import {
   collection,
   doc,
+  limit,
   onSnapshot,
   setDoc,
   updateDoc,
@@ -16,6 +18,7 @@ import {
   orderBy,
   query,
   Timestamp,
+  where,
 } from 'firebase/firestore';
 import {
   auth,
@@ -47,13 +50,19 @@ import {
   ClipboardList,
   Camera,
   Award,
+  Clapperboard,
+  Lock,
 } from 'lucide-react';
 import StudioAnalyticsCard from './components/studio-analytics-card';
+import { fetchAllFilmMetrics, type FilmMetricsRecord } from './utils/film-metrics';
 import GoogleSignInButton from './components/google-signin-button';
 import StudioDriveVault from './components/studio-drive-vault';
 import StudioFormsHub from './components/studio-forms-hub';
 import StudioBtsManager from './components/studio-bts-manager';
 import StudioFestivalsManager from './components/studio-festivals-manager';
+import StudioSlateManager from './components/studio-slate-manager';
+import StudioScreenersManager from './components/studio-screeners-manager';
+import { SLATE_STAGES } from './components/upcoming-slate';
 import DriveFilePickerModal from './components/drive-file-picker-modal';
 import { BreakableTitle } from './components/breakable-title';
 import {
@@ -150,7 +159,16 @@ function formatTimestamp(ts?: Timestamp | null): string {
   });
 }
 
-type StudioTab = 'films' | 'festivals' | 'bts' | 'drive' | 'forms' | 'messages' | 'subscribers';
+type StudioTab =
+  | 'films'
+  | 'slate'
+  | 'screeners'
+  | 'festivals'
+  | 'bts'
+  | 'drive'
+  | 'forms'
+  | 'messages'
+  | 'subscribers';
 type MessageFilter = 'all' | 'unread';
 
 export default function Studio() {
@@ -159,6 +177,10 @@ export default function Studio() {
   const [authError, setAuthError] = useState('');
   const [activeTab, setActiveTab] = useState<StudioTab>('films');
   const [messageFilter, setMessageFilter] = useState<MessageFilter>('all');
+  const [festivalNewNonce, setFestivalNewNonce] = useState(0);
+  const [btsNewNonce, setBtsNewNonce] = useState(0);
+  const [slateNewNonce, setSlateNewNonce] = useState(0);
+  const [screenerNewNonce, setScreenerNewNonce] = useState(0);
 
   const [driveConnected, setDriveConnected] = useState<boolean>(() =>
     Boolean(getCachedDriveAccessToken())
@@ -172,6 +194,12 @@ export default function Studio() {
   const [films, setFilms] = useState<Array<project & { id: string; createdAt?: Timestamp }>>([]);
   const [messages, setMessages] = useState<ContactRecord[]>([]);
   const [subscribers, setSubscribers] = useState<SubscriberRecord[]>([]);
+  const [festivalPinsCount, setFestivalPinsCount] = useState(0);
+  const [festivalAwardsCount, setFestivalAwardsCount] = useState(0);
+  const [btsPhotosCount, setBtsPhotosCount] = useState(0);
+  const [slateCount, setSlateCount] = useState(0);
+  const [screenersCount, setScreenersCount] = useState(0);
+  const [filmMetrics, setFilmMetrics] = useState<FilmMetricsRecord[]>([]);
 
   const [channelHandle, setChannelHandle] = useState('@HussainwithaCyber-shot');
   const [syncing, setSyncing] = useState(false);
@@ -259,11 +287,70 @@ export default function Studio() {
       () => undefined
     );
 
+    const unsubFestivals = onSnapshot(
+      query(
+        collection(db, 'festivalScreenings'),
+        where('category', 'in', ['award', 'selection', 'screening']),
+        limit(100)
+      ),
+      (snap) => {
+        setFestivalPinsCount(snap.size);
+        setFestivalAwardsCount(
+          snap.docs.filter((d) => d.data().category === 'award').length
+        );
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'festivalScreenings')
+    );
+
+    const unsubBts = onSnapshot(
+      query(collection(db, 'btsPhotos'), where('year', '>=', 1990), limit(60)),
+      (snap) => {
+        setBtsPhotosCount(snap.size);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'btsPhotos')
+    );
+
+    const unsubSlate = onSnapshot(
+      query(
+        collection(db, 'upcomingSlate'),
+        where(
+          'stage',
+          'in',
+          SLATE_STAGES.map((s) => s.value)
+        ),
+        limit(30)
+      ),
+      (snap) => {
+        setSlateCount(snap.size);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'upcomingSlate')
+    );
+
+    const unsubScreeners = onSnapshot(
+      query(collection(db, 'screeners'), limit(60)),
+      (snap) => {
+        setScreenersCount(snap.size);
+      },
+      (err) => handleFirestoreError(err, OperationType.LIST, 'screeners')
+    );
+
+    let cancelledMetrics = false;
+    void fetchAllFilmMetrics().then((items) => {
+      if (!cancelledMetrics) {
+        setFilmMetrics(items);
+      }
+    });
+
     return () => {
+      cancelledMetrics = true;
       unsubFilms();
       unsubMessages();
       unsubSubs();
       unsubSettings();
+      unsubFestivals();
+      unsubBts();
+      unsubSlate();
+      unsubScreeners();
     };
   }, [isAuthorizedAdmin]);
 
@@ -830,7 +917,98 @@ export default function Studio() {
               messagesCount={messages.length}
               unreadMessagesCount={unreadCount}
               dispatchSubscribersCount={uniqueSubscribers.length}
+              festivalPinsCount={festivalPinsCount}
+              festivalAwardsCount={festivalAwardsCount}
+              btsPhotosCount={btsPhotosCount}
+              slateCount={slateCount}
+              filmMetrics={filmMetrics}
+              onRefreshMetrics={async () => {
+                const refreshed = await fetchAllFilmMetrics();
+                setFilmMetrics(refreshed);
+              }}
             />
+
+            {/* Quick-Action Jump Bar */}
+            <nav
+              aria-label="Studio quick actions"
+              className="bg-[#121215] border border-ink-faint px-4 py-3 flex flex-wrap items-center justify-between gap-3"
+            >
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="font-mono text-[0.6rem] uppercase tracking-[0.16em] text-ink-dim mr-2 whitespace-nowrap">
+                  Quick Actions
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('films');
+                    openNewFilmModal();
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] bg-ink text-bg hover:bg-accent hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Plus size={12} aria-hidden="true" />
+                  <span>Add Film</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('festivals');
+                    setFestivalNewNonce((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Award size={12} aria-hidden="true" />
+                  <span>Festival Pin</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('bts');
+                    setBtsNewNonce((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Camera size={12} aria-hidden="true" />
+                  <span>BTS Still</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('slate');
+                    setSlateNewNonce((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Clapperboard size={12} aria-hidden="true" />
+                  <span>Slate Item</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setActiveTab('screeners');
+                    setScreenerNewNonce((n) => n + 1);
+                  }}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] border border-accent/60 text-accent hover:bg-accent hover:text-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <Lock size={12} aria-hidden="true" />
+                  <span>New Screener</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('drive')}
+                  className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-ink hover:border-ink transition-colors cursor-pointer whitespace-nowrap"
+                >
+                  <HardDrive size={12} aria-hidden="true" />
+                  <span>Drive Vault</span>
+                </button>
+              </div>
+              <Link
+                to="/"
+                className="inline-flex items-center gap-1.5 min-h-[36px] px-3 py-1.5 font-mono text-[0.65rem] uppercase tracking-[0.1em] border border-ink-faint text-ink-dim hover:text-accent hover:border-accent transition-colors whitespace-nowrap"
+              >
+                <span>Live Site</span>
+                <ExternalLink size={11} aria-hidden="true" />
+              </Link>
+            </nav>
 
             {/* Dashboard Navigation Tabs */}
             <div className="flex flex-wrap items-center justify-between gap-4 border-b border-ink-faint pb-4">
@@ -852,6 +1030,34 @@ export default function Studio() {
                 <button
                   type="button"
                   role="tab"
+                  aria-selected={activeTab === 'screeners'}
+                  onClick={() => setActiveTab('screeners')}
+                  className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'screeners'
+                      ? 'bg-ink text-bg border-ink'
+                      : 'border-ink-faint text-ink-dim hover:text-ink'
+                  }`}
+                >
+                  <Lock size={14} aria-hidden="true" />
+                  <span className="tabular-nums">Screeners ({screenersCount})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={activeTab === 'slate'}
+                  onClick={() => setActiveTab('slate')}
+                  className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors cursor-pointer whitespace-nowrap ${
+                    activeTab === 'slate'
+                      ? 'bg-ink text-bg border-ink'
+                      : 'border-ink-faint text-ink-dim hover:text-ink'
+                  }`}
+                >
+                  <Clapperboard size={14} aria-hidden="true" />
+                  <span className="tabular-nums">Slate ({slateCount})</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
                   aria-selected={activeTab === 'festivals'}
                   onClick={() => setActiveTab('festivals')}
                   className={`inline-flex items-center gap-2 min-h-[40px] px-4 py-2 font-mono text-xs uppercase tracking-[0.1em] border transition-colors cursor-pointer whitespace-nowrap ${
@@ -861,7 +1067,7 @@ export default function Studio() {
                   }`}
                 >
                   <Award size={14} aria-hidden="true" />
-                  <span>Festivals</span>
+                  <span className="tabular-nums">Festivals ({festivalPinsCount})</span>
                 </button>
                 <button
                   type="button"
@@ -875,7 +1081,7 @@ export default function Studio() {
                   }`}
                 >
                   <Camera size={14} aria-hidden="true" />
-                  <span>BTS Stills</span>
+                  <span className="tabular-nums">BTS Stills ({btsPhotosCount})</span>
                 </button>
                 <button
                   type="button"
@@ -1149,9 +1355,28 @@ export default function Studio() {
               </div>
             )}
 
+            {/* Tab: Private Festival Screeners */}
+            {activeTab === 'screeners' && (
+              <StudioScreenersManager
+                openNewNonce={screenerNewNonce}
+                filmTitles={Array.from(
+                  new Set([
+                    ...films.map((f) => f.title.split('|')[0].trim()),
+                    ...baselineProjects.map((p) => p.title.split('|')[0].trim()),
+                  ])
+                )}
+              />
+            )}
+
+            {/* Tab: Upcoming Slate & Works in Progress */}
+            {activeTab === 'slate' && (
+              <StudioSlateManager openNewNonce={slateNewNonce} />
+            )}
+
             {/* Tab: Festival Screenings & Award Pins */}
             {activeTab === 'festivals' && (
               <StudioFestivalsManager
+                openNewNonce={festivalNewNonce}
                 filmTitles={Array.from(
                   new Set([
                     ...films.map((f) => f.title.split('|')[0].trim()),
@@ -1164,6 +1389,7 @@ export default function Studio() {
             {/* Tab: Behind-the-Scenes Stills Gallery */}
             {activeTab === 'bts' && (
               <StudioBtsManager
+                openNewNonce={btsNewNonce}
                 filmTitles={Array.from(
                   new Set([
                     ...films.map((f) => f.title.split('|')[0].trim()),

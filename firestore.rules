@@ -266,6 +266,241 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidUpcomingSlateItem(data) {
+      return data.keys().hasAll([
+          'title',
+          'logline',
+          'stage',
+          'targetWindow',
+          'format',
+          'order',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title',
+          'logline',
+          'stage',
+          'targetWindow',
+          'format',
+          'order',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.logline is string &&
+        data.logline.size() >= 1 &&
+        data.logline.size() <= 600 &&
+        data.stage is string &&
+        data.stage in ['development', 'pre-production', 'production', 'post-production', 'festival-run'] &&
+        data.targetWindow is string &&
+        data.targetWindow.size() >= 1 &&
+        data.targetWindow.size() <= 60 &&
+        data.format is string &&
+        data.format.size() <= 80 &&
+        data.order is int &&
+        data.order >= 0 &&
+        data.order <= 999 &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidOptionalIsoDate(value) {
+      return value is string &&
+        (value.size() == 0 || (value.size() == 10 && value.matches('^\\d{4}-\\d{2}-\\d{2}$')));
+    }
+
+    function isValidScreener(data) {
+      return data.keys().hasAll([
+          'token',
+          'title',
+          'recipient',
+          'filmRef',
+          'videoUrl',
+          'runtime',
+          'notes',
+          'watermarkText',
+          'expiresAt',
+          'active',
+          'accessKey',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'token',
+          'title',
+          'recipient',
+          'filmRef',
+          'videoUrl',
+          'runtime',
+          'notes',
+          'watermarkText',
+          'expiresAt',
+          'active',
+          'accessKey',
+          'createdAt',
+          'updatedAt'
+        ]) &&
+        data.token is string &&
+        data.token.size() >= 12 &&
+        data.token.size() <= 64 &&
+        data.token.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.recipient is string &&
+        data.recipient.size() <= 160 &&
+        data.filmRef is string &&
+        data.filmRef.size() <= 160 &&
+        data.videoUrl is string &&
+        data.videoUrl.size() >= 8 &&
+        data.videoUrl.size() <= 1000 &&
+        data.videoUrl.matches('^https?://.+') &&
+        data.runtime is string &&
+        data.runtime.size() <= 40 &&
+        data.notes is string &&
+        data.notes.size() <= 1200 &&
+        data.watermarkText is string &&
+        data.watermarkText.size() <= 120 &&
+        isValidOptionalIsoDate(data.expiresAt) &&
+        data.active is bool &&
+        data.accessKey is string &&
+        data.accessKey.size() >= 20 &&
+        data.accessKey.size() <= 128 &&
+        data.accessKey.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScreenerMeta(data) {
+      return data.keys().hasAll([
+          'title',
+          'recipient',
+          'expiresAt',
+          'active',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'title',
+          'recipient',
+          'expiresAt',
+          'active',
+          'updatedAt'
+        ]) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.recipient is string &&
+        data.recipient.size() <= 160 &&
+        isValidOptionalIsoDate(data.expiresAt) &&
+        data.active is bool &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidScreenerPayload(data) {
+      return data.keys().hasAll([
+          'token',
+          'title',
+          'recipient',
+          'filmRef',
+          'videoUrl',
+          'runtime',
+          'notes',
+          'watermarkText',
+          'expiresAt',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'token',
+          'title',
+          'recipient',
+          'filmRef',
+          'videoUrl',
+          'runtime',
+          'notes',
+          'watermarkText',
+          'expiresAt',
+          'updatedAt'
+        ]) &&
+        data.token is string &&
+        data.token.size() >= 12 &&
+        data.token.size() <= 64 &&
+        data.token.matches('^[a-zA-Z0-9_\\-]+$') &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 160 &&
+        data.recipient is string &&
+        data.recipient.size() <= 160 &&
+        data.filmRef is string &&
+        data.filmRef.size() <= 160 &&
+        data.videoUrl is string &&
+        data.videoUrl.size() >= 8 &&
+        data.videoUrl.size() <= 1000 &&
+        data.videoUrl.matches('^https?://.+') &&
+        data.runtime is string &&
+        data.runtime.size() <= 40 &&
+        data.notes is string &&
+        data.notes.size() <= 1200 &&
+        data.watermarkText is string &&
+        data.watermarkText.size() <= 120 &&
+        isValidOptionalIsoDate(data.expiresAt) &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidFilmMetric(data) {
+      return data.keys().hasAll([
+          'filmId',
+          'title',
+          'views',
+          'pressKitOpens',
+          'pressKitDownloads',
+          'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'filmId',
+          'title',
+          'views',
+          'pressKitOpens',
+          'pressKitDownloads',
+          'updatedAt'
+        ]) &&
+        isValidId(data.filmId) &&
+        data.title is string &&
+        data.title.size() >= 1 &&
+        data.title.size() <= 200 &&
+        data.views is int &&
+        data.views >= 0 &&
+        data.views <= 1000000000 &&
+        data.pressKitOpens is int &&
+        data.pressKitOpens >= 0 &&
+        data.pressKitOpens <= 1000000000 &&
+        data.pressKitDownloads is int &&
+        data.pressKitDownloads >= 0 &&
+        data.pressKitDownloads <= 1000000000 &&
+        data.updatedAt is timestamp;
+    }
+
+    function isSingleFilmMetricIncrement(next, prev) {
+      return next.title == prev.title &&
+        next.diff(prev).affectedKeys().hasOnly([
+          'views',
+          'pressKitOpens',
+          'pressKitDownloads',
+          'updatedAt'
+        ]) &&
+        next.views >= prev.views &&
+        next.views <= prev.views + 1 &&
+        next.pressKitOpens >= prev.pressKitOpens &&
+        next.pressKitOpens <= prev.pressKitOpens + 1 &&
+        next.pressKitDownloads >= prev.pressKitDownloads &&
+        next.pressKitDownloads <= prev.pressKitDownloads + 1 &&
+        (next.views - prev.views) +
+          (next.pressKitOpens - prev.pressKitOpens) +
+          (next.pressKitDownloads - prev.pressKitDownloads) == 1;
+    }
+
     match /projects/{projectId} {
       allow get: if isValidId(projectId) && (existing().published == true || isAdmin());
       allow list: if existing().published == true || isAdmin();
@@ -393,6 +628,119 @@ service cloud.firestore {
           'updatedAt'
         ]);
       allow delete: if isValidId(photoId) && isAdmin();
+    }
+
+    match /upcomingSlate/{itemId} {
+      allow get: if isValidId(itemId);
+      allow list: if existing().stage in ['development', 'pre-production', 'production', 'post-production', 'festival-run'];
+      allow create: if isValidId(itemId) &&
+        isAdmin() &&
+        isValidUpcomingSlateItem(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(itemId) &&
+        isAdmin() &&
+        isValidUpcomingSlateItem(incoming()) &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'logline',
+          'stage',
+          'targetWindow',
+          'format',
+          'order',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(itemId) && isAdmin();
+    }
+
+    match /screeners/{screenerId} {
+      allow get: if isValidId(screenerId) && isAdmin();
+      allow list: if isAdmin();
+      allow create: if isValidId(screenerId) &&
+        isAdmin() &&
+        isValidScreener(incoming()) &&
+        incoming().createdAt == request.time &&
+        incoming().updatedAt == request.time;
+      allow update: if isValidId(screenerId) &&
+        isAdmin() &&
+        isValidScreener(incoming()) &&
+        incoming().token == existing().token &&
+        incoming().createdAt == existing().createdAt &&
+        incoming().updatedAt == request.time &&
+        incoming().diff(existing()).affectedKeys().hasOnly([
+          'title',
+          'recipient',
+          'filmRef',
+          'videoUrl',
+          'runtime',
+          'notes',
+          'watermarkText',
+          'expiresAt',
+          'active',
+          'accessKey',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(screenerId) && isAdmin();
+    }
+
+    match /screenerMeta/{token} {
+      allow get: if isValidId(token) && token.size() >= 12 && token.size() <= 64;
+      allow list: if false;
+      allow create, update: if isValidId(token) &&
+        isAdmin() &&
+        token.size() >= 12 &&
+        token.size() <= 64 &&
+        isValidScreenerMeta(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(token) && isAdmin();
+    }
+
+    match /screenerPayloads/{accessKey} {
+      allow get: if isValidId(accessKey) && accessKey.size() >= 20 && accessKey.size() <= 128;
+      allow list: if false;
+      allow create, update: if isValidId(accessKey) &&
+        isAdmin() &&
+        accessKey.size() >= 20 &&
+        accessKey.size() <= 128 &&
+        isValidScreenerPayload(incoming()) &&
+        incoming().updatedAt == request.time;
+      allow delete: if isValidId(accessKey) && isAdmin();
+    }
+
+    match /filmMetrics/{metricId} {
+      allow get: if isValidId(metricId);
+      allow list: if isAdmin();
+      allow create: if isValidId(metricId) &&
+        isValidFilmMetric(incoming()) &&
+        incoming().filmId == metricId &&
+        incoming().updatedAt == request.time &&
+        incoming().views >= 0 &&
+        incoming().views <= 1 &&
+        incoming().pressKitOpens >= 0 &&
+        incoming().pressKitOpens <= 1 &&
+        incoming().pressKitDownloads >= 0 &&
+        incoming().pressKitDownloads <= 1 &&
+        (incoming().views + incoming().pressKitOpens + incoming().pressKitDownloads) == 1;
+      allow update: if isValidId(metricId) &&
+        isValidFilmMetric(incoming()) &&
+        incoming().filmId == existing().filmId &&
+        incoming().updatedAt == request.time &&
+        (
+          (
+            isAdmin() &&
+            incoming().diff(existing()).affectedKeys().hasOnly([
+              'title',
+              'views',
+              'pressKitOpens',
+              'pressKitDownloads',
+              'updatedAt'
+            ])
+          ) ||
+          isSingleFilmMetricIncrement(incoming(), existing())
+        );
+      allow delete: if isValidId(metricId) && isAdmin();
     }
   }
 }
